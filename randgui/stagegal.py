@@ -314,7 +314,7 @@ def custom_stage_scan():
 
     recognized: {(slot_or_XX, name): {'tex': path, 'pol': path, 'thumb': path}}
       - our convention  <slot|XX>_<Name>_<tex|pol>.BIN
-      - game-native     STG<slot><POL|TEX>.BIN
+      - game-native     STG<slot|XX><POL|TEX>.BIN
     pending: [{'stem', 'tex', 'pol', 'other': [paths]}] - files whose names
       don't say which stage they belong to; the app asks the user.
     """
@@ -338,8 +338,8 @@ def custom_stage_scan():
             recognized.setdefault((m.group(1).upper(), m.group(2)),
                                   {})[m.group(3).lower()] = path
             continue
-        m = re.match(r"^STG([0-9A-F]{2})(POL|TEX)\.BIN$", f, re.I)
-        if m:
+        m = re.match(r"^STG(XX|[0-9A-F]{2})(POL|TEX)\.BIN$", f, re.I)
+        if m:                            # STGXX = full custom stage for Training
             slot = m.group(1).upper()
             recognized.setdefault((slot, f"stg{slot.lower()}"),
                                   {})[m.group(2).lower()] = path

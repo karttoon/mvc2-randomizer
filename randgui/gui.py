@@ -96,7 +96,7 @@ class App(onboard.OnboardMixin):
         ttk.Label(titlerow, text=f"v{config.VERSION}", foreground="#999",
                   font=("Segoe UI", 9)).pack(side="right", pady=(6, 0))
         ttk.Label(top, text="Fresh palettes, stages and effect colors for MvC2 - plus a smarter "
-                       "Arcade mode (work in progress).",
+                       "Arcade mode.",
                   foreground="#555").pack(anchor="w")
         self.status_lbl = ttk.Label(top, text="", font=("Segoe UI", 9))
         self.status_lbl.pack(anchor="w", pady=(6, 0))
@@ -2557,7 +2557,11 @@ class App(onboard.OnboardMixin):
         """Fill the stage list; keep the current selection when possible."""
         if self._stage_built and not force:
             return
-        self._stage_secs = stagegal.sections()
+        secs = stagegal.sections()
+        # the user's own drop-ins first, so they're easy to find (display order
+        # only - the list is indexed by tree position, never by slot order)
+        mine = [x for x in secs if x[0] == "Ports: Custom"]
+        self._stage_secs = mine + [x for x in secs if x[0] != "Ports: Custom"]
         self._stage_new = stagegal.new_keys(self._stage_secs)
         self._stg_pl_refresh()
         keep = self.stg_tree.selection()
@@ -4196,24 +4200,20 @@ class App(onboard.OnboardMixin):
     ARCADE_ASSIST_COLORS = {"A": "#c62828", "B": "#2e7d32", "Y": "#1565c0"}
 
     def _tab_arcade(self, nb):
-        outer = ttk.Frame(nb); nb.add(outer, text="Arcade (WIP)")
+        outer = ttk.Frame(nb); nb.add(outer, text="Arcade")
         t = ttk.Frame(self._scroll_body(outer), padding=14)
         t.pack(fill="both", expand=True)
         a = randomize.arcade_config()
         W = self.SETUP_WRAP
         ttk.Label(t, text="Arcade mode", font=("Segoe UI", 11, "bold")).pack(anchor="w")
-        wip = tk.Label(t, justify="left", anchor="w", wraplength=W, bg="#fff3cd",
-                       fg="#6b4e00", padx=10, pady=6, font=("Segoe UI", 9, "bold"),
-                       text="WORK IN PROGRESS - this is an early test version. Expect "
-                            "rough edges and changes between builds, and please report "
-                            "anything that looks wrong.")
-        wip.pack(anchor="w", fill="x", pady=(4, 6))
         ttk.Label(t, foreground="#555", justify="left", wraplength=W,
-                  text="Makes Arcade mode a real challenge: smarter CPU opponents, "
-                       "real teams in random colours, shuffled stages and an endless "
-                       "tower - and the CPU deals and takes full damage (stock MvC2 "
-                       "gives it only 75%). Only Arcade mode changes - versus and training play "
-                       "as normal. Turn all of it on or off in the Home tab."
+                  text="Makes Arcade mode a real challenge: smarter CPU opponents that "
+                       "fight at full strength from the first second, deal and take full "
+                       "damage (stock MvC2 gives the CPU only 75%) and use delayed hyper "
+                       "combos (DHC) like a human player - plus real teams in random "
+                       "colours, shuffled stages and an endless tower. Only Arcade mode "
+                       "changes - versus and training play as normal. Turn all of it on "
+                       "or off in the Home tab."
                   ).pack(anchor="w", pady=(0, 6))
         self.arc_off_lbl = ttk.Label(t, foreground="#b00020", justify="left", wraplength=W,
                                      text="Arcade is switched off on the Home tab "
@@ -4235,8 +4235,8 @@ class App(onboard.OnboardMixin):
         ttk.Label(t, foreground="#555", justify="left", wraplength=W,
                   text="Every character's CPU plays with new habits and real combos. "
                        "This is saved into your game file, so it takes effect on the "
-                       "next Randomize or game launch - or click Apply now (with the "
-                       "game closed). Unchecking it restores the original CPU."
+                       "next Apply to game or Steam launch - or click Apply now (with "
+                       "the game closed). Unchecking it restores the original CPU."
                   ).pack(anchor="w", pady=(2, 4))
         row = ttk.Frame(t); row.pack(anchor="w")
         self.arc_ai_var = tk.BooleanVar(value=bool(a["arcade_ai"]))
@@ -4270,7 +4270,14 @@ class App(onboard.OnboardMixin):
                        "takes care of it for you (its log goes to "
                        "data\\arcade_log.txt). Nothing here is saved to your game "
                        "files."
-                  ).pack(anchor="w", pady=(2, 8))
+                  ).pack(anchor="w", pady=(2, 4))
+        ttk.Label(t, foreground="#555", justify="left", wraplength=W,
+                  text="Always on: the CPU is at full strength from the first second "
+                       "(normally it ramps up over about 2.5 minutes of each fight), "
+                       "deals and takes full damage, does delayed hyper combos (DHC - "
+                       "a hyper handed straight on to the next teammate's hyper), and "
+                       "each CPU fighter gets a random button colour."
+                  ).pack(anchor="w", pady=(0, 8))
 
         ttk.Label(t, text="CPU teams:").pack(anchor="w")
         self.arc_src_var = tk.StringVar(
@@ -4303,9 +4310,6 @@ class App(onboard.OnboardMixin):
                                  "fight)", pady=(8, 0))
         chk(t, "arcade_stages", "Shuffle stages - every stage comes up once before any "
                                 "of them repeats",
-            pady=(4, 0))
-        chk(t, "arcade_max_rank", "CPU at full strength from the first second (normally "
-                                  "it ramps up over about 2.5 minutes of each fight)",
             pady=(4, 0))
         chk(t, "arcade_autostart", "Start automatically when this app opens", pady=(4, 0))
 
@@ -4406,19 +4410,19 @@ class App(onboard.OnboardMixin):
     def _arcade_ai_toggle(self):
         on = bool(self.arc_ai_var.get())
         randomize.set_config_key("arcade_ai", on)
-        self.logln("Arcade (WIP): smarter CPU " + ("on" if on else "off")
-                   + " - takes effect on the next Randomize / launch (or click Apply now).")
+        self.logln("Arcade: smarter CPU " + ("on" if on else "off")
+                   + " - takes effect on the next Apply to game / launch (or click Apply now).")
         self._arcade_ai_refresh()
 
     def _arcade_ai_apply(self):
-        self.run_job("Arcade (WIP): smarter CPU", randomize.arcade_apply_ai,
+        self.run_job("Arcade: smarter CPU", randomize.arcade_apply_ai,
                      on_done=self._arcade_ai_refresh)
 
     # ------------------------------------------------------------- updates
     # Off by default: the app goes online only if "Check for updates when the
     # app starts" is on, or on a click. Anything found shows as a gold dot on
     # its tab plus one clickable line in the status bar - never a pop-up.
-    UPD_TABS = {"app": "Settings", "cpu": "Arcade (WIP)", "gallery": "Palette Gallery"}
+    UPD_TABS = {"app": "Settings", "cpu": "Arcade", "gallery": "Palette Gallery"}
     UPD_NAMES = {"app": "App", "cpu": "CPU pack", "gallery": "Gallery"}
 
     def _build_updates(self, t):
@@ -4568,7 +4572,7 @@ class App(onboard.OnboardMixin):
             return f"{name}: couldn't check - {r['error']}", "#8a5a00", None
         if r.get("installed"):
             return (f"{name}: {r['installed']} downloaded - it goes into your game on "
-                    "the next Randomize / launch", "#2a7a2a", None)
+                    "the next Apply to game / launch", "#2a7a2a", None)
         if not r.get("newer"):
             return (f"{name}: {have} - up to date" if have
                     else f"{name}: up to date"), "#2a7a2a", None
@@ -4614,7 +4618,22 @@ class App(onboard.OnboardMixin):
 
     def _upd_badges(self, pending):
         """Gold dot on each tab with something new + the status-bar line."""
-        want = {self.UPD_TABS[k] for k, r in self._upd_results.items() if r.get("newer")}
+        want = set()
+        for k, r in self._upd_results.items():
+            if not r.get("newer"):
+                continue
+            if k != "gallery":
+                want.add(self.UPD_TABS[k])
+                continue
+            # one gallery repo holds palettes AND stages: dot the tab(s) whose
+            # content changed; unknown breakdown (first download, old-style
+            # record, compare failed or capped) dots both
+            known = (not r.get("first") and not r.get("capped")
+                     and r.get("palettes") is not None)
+            if not known or r.get("palettes"):
+                want.add("Palette Gallery")
+            if not known or r.get("stages"):
+                want.add("Stage Gallery")
         for tab in self.nb.tabs():
             on = any(self.nb.tab(tab, "text").endswith(w) for w in want)
             self.nb.tab(tab, image=self._upd_dot_img() if on else "", compound="right")
@@ -4757,7 +4776,7 @@ class App(onboard.OnboardMixin):
         b = randomize.arcade_pack_info()["bundled"]
         if not messagebox.askyesno("CPU pack", f"Remove the downloaded CPU pack and go back to "
                                    f"the one built into the app ({b})? It takes effect on the "
-                                   "next Randomize or Apply now."):
+                                   "next Apply to game or Apply now."):
             return
         randomize.arcade_remove_download()
         self._arcade_pack_refresh()
@@ -4789,7 +4808,7 @@ class App(onboard.OnboardMixin):
                    or (not want and st in ("installed", "ours-old")))
         if pending:
             txt += ("   ->   " + ("smarter CPU goes in" if want else "original CPU comes back")
-                    + " on the next Randomize / launch")
+                    + " on the next Apply to game / launch")
         self.arc_ai_lbl.config(text=f"{txt}      (version {ver or '?'})",
                                foreground="#8a5a00" if pending or st == "foreign"
                                else "#555")
@@ -4814,7 +4833,7 @@ class App(onboard.OnboardMixin):
         a = randomize.arcade_config()
         s = randomize.arcade_settings(log=self._arcade_log)
         if not (s["teams"] or s["stages"] or s["max_rank"] or s["full_dmg"]
-                or s["boss"] == "endless"):
+                or s["dhc"] or s["boss"] == "endless"):
             if quiet:
                 return
             if not a["arcade_enabled"]:
@@ -4855,7 +4874,7 @@ class App(onboard.OnboardMixin):
             if not messagebox.askyesno(
                     "Arcade is running",
                     "Closing the app stops the Arcade features (curated teams, "
-                    "Endless Tower, shuffled stages, full-strength CPU) in a game "
+                    "Endless Tower, shuffled stages, full-strength CPU, CPU DHCs) in a game "
                     "that's already running.\n\nClose anyway?"):
                 return
             self._arcade.stop()
@@ -5243,7 +5262,7 @@ class App(onboard.OnboardMixin):
     HOME_ROWS = (("randomize_palettes", "Palettes", "Palette Gallery"),
                  ("randomize_stages", "Stages", "Stage Gallery"),
                  ("randomize_fx", "FX colors", "FX"),
-                 ("arcade_enabled", "Arcade (WIP)", "Arcade (WIP)"))
+                 ("arcade_enabled", "Arcade", "Arcade"))
     BANNER = {"ok": ("#e6f4ea", "#1e6b34"), "warn": ("#fff3cd", "#6b4e00"),
               "bad": ("#fdecea", "#8a1c1c")}
 
@@ -5859,8 +5878,8 @@ class App(onboard.OnboardMixin):
                     "randomize_stages": "Stages from the gallery (needs the gallery "
                                         "download, about 750 MB with palettes)",
                     "randomize_fx": "Recolors effects (fireballs, beams ...) to match",
-                    "arcade_enabled": "Work in progress: smarter CPU, curated teams, "
-                                      "Endless Tower - changes the CPU"}
+                    "arcade_enabled": "Smarter CPU (with DHCs), "
+                                      "curated teams, Endless Tower - changes the CPU"}
             for k, title, _ in self.HOME_ROWS:
                 ttk.Checkbutton(body, text=title, variable=self.scope_vars[k],
                                 command=lambda k=k: self._on_scope_toggle(k)
@@ -6148,13 +6167,13 @@ class App(onboard.OnboardMixin):
         on = bool(self.scope_vars[key].get())
         randomize.set_config_key(key, on)
         name = {"randomize_palettes": "Palettes", "randomize_stages": "Stages",
-                "randomize_fx": "FX", "arcade_enabled": "Arcade (WIP)"}[key]
+                "randomize_fx": "FX", "arcade_enabled": "Arcade"}[key]
         if key == "arcade_enabled":
             if not on and self._arcade_running():
                 self._arcade.stop()
             self._arcade_refresh_enabled()
         self.logln(f"Randomize scope: {name} {'on' if on else 'off'}"
-                   + ("" if on else " (original CPU comes back on the next Randomize)"
+                   + ("" if on else " (original CPU comes back on the next Apply to game)"
                       if key == "arcade_enabled" else
                       " (left as it is in your game)") + ".")
         self._scope_refresh_label()
@@ -6165,7 +6184,7 @@ class App(onboard.OnboardMixin):
         parts = [n for k, n in (("randomize_palettes", "palettes"),
                                 ("randomize_stages", "stages"),
                                 ("randomize_fx", "FX"),
-                                ("arcade_enabled", "Arcade (WIP)"))
+                                ("arcade_enabled", "Arcade"))
                  if cfg.get(k, True)]
         self._home_refresh()
         if getattr(self, "scope_lbl", None) is not None:

@@ -885,7 +885,7 @@ def last_run_text():
 # ------------------------------------------------------------- Arcade helpers
 ARCADE_DEFAULTS = {"arcade_enabled": True,     # master switch (Setup > Randomization scope)
                    "arcade_ai": True, "arcade_teams": True, "arcade_endless": True,
-                   "arcade_stages": True, "arcade_max_rank": True,
+                   "arcade_stages": True,
                    "arcade_lists_off": [],        # lists left out; new lists start ON
                    "arcade_order": "random", "arcade_autostart": True,
                    "arcade_team_source": "lists"}   # "lists" or "random"
@@ -957,8 +957,9 @@ def arcade_settings(log=None):
             "order": a["arcade_order"],
             "boss": "endless" if on and a["arcade_endless"] else "abyss",
             "stages": bool(on and a["arcade_stages"]), "stage_pool": sorted(C.STAGES),
-            "max_rank": bool(on and a["arcade_max_rank"]),
+            "max_rank": on,          # always: CPU at full strength from the first second
             "full_dmg": on,          # always: CPU deals/takes 100%, not stock's 75%
+            "dhc": on,               # always: CPU delayed hyper combos
             "random_colors": on}     # always: each CPU fighter gets a random button colour
 
 
@@ -1010,7 +1011,7 @@ def arcade_apply_ai(progress=None, status=None):
         rom, record = eng.sync_arcade_ai(rom, arcade_ai_wanted(), log)
     msgs = [m for m in log if m]
     if record is None:
-        say(msgs[0] if msgs else "Arcade (WIP): skipped")
+        say(msgs[0] if msgs else "Arcade: skipped")
         return 1
     if msgs and "installed" not in msgs[0] and "removed" not in msgs[0] \
             and "updated" not in msgs[0]:
@@ -1022,7 +1023,7 @@ def arcade_apply_ai(progress=None, status=None):
             json.dump(record, f)
         say(msgs[0])
     else:
-        say("Arcade (WIP): " + ("smarter CPU already installed" if arcade_ai_wanted()
+        say("Arcade: " + ("smarter CPU already installed" if arcade_ai_wanted()
                                 else "original CPU already in place")
             + " - nothing to change.")
     return 0
@@ -1378,7 +1379,7 @@ def arcade_download_update(progress=None, status=None, manifest=None):
         shutil.rmtree(config.ARCADE_PACK_DIR, ignore_errors=True)
         os.replace(tmp, config.ARCADE_PACK_DIR)
         say(f"CPU pack {man.get('built')} downloaded and checked ({msg}). It goes into your "
-            "game on the next Randomize or launch - or click Apply now (game closed).")
+            "game on the next Apply to game or launch - or click Apply now (game closed).")
         activity.log(f"CPU pack: installed {man.get('built')} into data/arcade_pack")
         return 0
     except Exception as e:

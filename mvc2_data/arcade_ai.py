@@ -174,7 +174,7 @@ def sync(rom, enabled, record=None, pack_dir=None):
     pack = load_pack(pack_dir)
     st = status(rom, record, pack_dir)
     if st == "foreign":
-        msg = ("Arcade (WIP): the game's CPU AI files were changed by another mod or "
+        msg = ("Arcade: the game's CPU AI files were changed by another mod or "
                "a newer Arcade build - left alone")
         big = oversized_in_rom(rom, pack_dir)
         if big:
@@ -183,7 +183,7 @@ def sync(rom, enabled, record=None, pack_dir=None):
                     "Home > Restore > CPU puts back the stock CPU.")
         return rom, record or {}, msg
     if enabled and oversized(pack_dir):
-        return rom, record or {}, ("Arcade (WIP): this CPU pack has AI files over the "
+        return rom, record or {}, ("Arcade: this CPU pack has AI files over the "
                                    "game's 4 KB limit - NOT installed (it would freeze "
                                    "the game)")
     if enabled and st == "installed":
@@ -202,5 +202,5 @@ def sync(rom, enabled, record=None, pack_dir=None):
     if enabled:
         rec = {str(e["idx"]): e["md5"] for e in pack["entries"]}
         verb = "updated" if st == "ours-old" else "installed"
-        return new, rec, f"Arcade (WIP): smarter CPU {verb} (version {pack.get('built')})"
-    return new, {}, "Arcade (WIP): smarter CPU removed - original CPU restored"
+        return new, rec, f"Arcade: smarter CPU {verb} (version {pack.get('built')})"
+    return new, {}, "Arcade: smarter CPU removed - original CPU restored"

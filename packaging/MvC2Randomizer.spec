@@ -69,6 +69,7 @@ a = Analysis(
            (os.path.join(ROOT, "mvc2_data", "arcade_teams.json"), "mvc2_data"),
            # assist types per character, for the team editor
            (os.path.join(ROOT, "mvc2_data", "arcade_assists.json"), "mvc2_data"),
+           (os.path.join(ROOT, "mvc2_data", "arcade_dhc.json"), "mvc2_data"),
            # stock-game reference (tools/build_stock_reference.py): every file's
            # fingerprint for the game check, and the stock stages for restore
            (os.path.join(ROOT, "mvc2_data", "stock_entries.json"), "mvc2_data"),

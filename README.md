@@ -46,24 +46,30 @@ theme you pick.
 
 ![FX tab - Akuma](docs/images/fx.png)
 
-## Arcade mode (work in progress)
+## Arcade mode
 
-Arcade mode, turned up to 11. The CPU is far more aggressive in how it plays, uses
-dozens of real combos on every character, and fights at full strength from the first
-second. It also deals and takes full damage, like a human player (stock MvC2 scales
-every CPU hit to 75%). These fights are a real challenge now - and a lot of fun.
+Arcade mode, turned up to 11. Every one of the 56 characters has new CPU AI with real
+combos - nearly 700 distinct combos, 890 combo routes in all. It fights at full strength
+from the first second and deals and takes full damage, like a human player. These fights
+are a real challenge now - and a lot of fun.
 
-- **CPU teams** - the game's own picks, **fully random** teams (any three characters with
-  random assists, new every fight), or teams from your own lists
-- **Endless Tower** - after fight 7 the tower starts over with new opponents until you lose
-- **Shuffled stages** - every stage comes up once before any of them repeats
-- **CPU updates** - the CPU keeps improving between app releases. **Check for CPU pack
-  updates** (Arcade tab, or Settings > Content) shows whether a newer CPU is out and
-  downloads it if you say so - the app never goes online unless you click.
+- **CPU teams** - truly random teams (any three characters with random assists, new every
+  fight), or teams from your own curated lists - top tier? ratio? Whatever you want to
+  practice against.
+- **New behaviors** - every character tweaked and tuned to improve how they play, their
+  default behaviors, and to give them a more realistic feel when fighting them.
+- **Endless Tower** - after fight 7 the tower starts over with new opponents until you
+  lose - never have to stop and fight Abyss again.
+- **Delayed hyper combos (DHC)** - the CPU can now DHC, in addition to all of the new
+  combos added to the game.
+- **CPU updates** - as new CPU AI packs release, **Check for CPU pack updates** (Arcade
+  tab, or Settings > Content) shows whether a newer CPU is out and downloads it if you say
+  so - or let them install automatically (see Update checks). The app never goes online
+  unless you click.
 - **Update checks (optional, off by default)** - **Settings > Updates** can check for a new
-  app version, CPU pack and gallery content each time the app starts (each one on or off).
-  Anything new shows as a gold dot on its tab and a line at the bottom of the window - no
-  pop-ups. The app can update itself in one click (it checks the download's fingerprint
+  app version, CPU AI pack and gallery content each time the app starts (each one on or
+  off). Anything new shows as a gold dot on its tab and a line at the bottom of the window -
+  no pop-ups. The app can update itself in one click (it checks the download's fingerprint
   first), and CPU packs can install automatically.
 
 ![Arcade tab](docs/images/arcade.png)

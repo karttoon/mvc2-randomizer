@@ -12,6 +12,7 @@ Debug combo/idle logging from the original is not included in this build.
 import ctypes
 import ctypes.wintypes as W
 import json
+import os
 import random
 import re
 import struct
@@ -49,6 +50,28 @@ F_COLOR = F_CHAR + 1
 BUTTONS = ("LP", "LK", "HP", "HK", "A1", "A2")
 FILL_BITS = 0x33A0A            # P + this + side: 0x77 once all 3 CPU slots are picked
 G_MODE, G_ROUND, G_HUMAN1, G_HUMAN2 = 0x4C, 0x81, 0x84, 0x85
+
+# ---- CPU DHC (delayed hyper combo). The game only lets the point CPU "think", so a
+# partner never gets the hyper decision a DHC needs. While the point is in a hyper
+# with the DHC window open, we write a hyper decision into the next teammate's CPU
+# fields and the game's own DHC check does the rest (ArcadeLogic DHC_RANDOMIZER_
+# HANDOFF.md). Player-work offsets read from the Steam build's own code
+# (2026-11-25): DHC check 0x14074cda0, its caller 0x1406415f0, CPU_Think
+# 0x1407489f0, CPU command check 0x14074b910. DC offsets in brackets.
+ORDER = 0x32500                # P + this + 24*side + 8*k -> player work (k 0 point, 1 next)
+PW_BE = 0x000                  # [000] non-zero = on screen
+PW_ACT = 0x280                 # [1d0] act_st, 0x1D = in a hyper
+PW_SP = 0x299                  # [1e9] pl_sp_type, which hyper
+PW_CHANGE = 0x31C              # [254] change_req, non-zero once a DHC/tag is accepted
+PW_DELAY = 0x549               # [3f9] delay_flag, non-zero = DHC window open
+PW_METER = 0x560               # [40c] -> that side's meter level byte (bars)
+PW_HP = 0x578                  # [420] vital_new, s16, max 144
+PW_CPU_NO = 0x5A4              # [448] cpu_sp_no, the CPU's chosen command
+PW_CPU_FLAG = 0x5B9            # [45d] cpu_sp_flag
+PW_CHAR = 0x6C0                # [52c] character id
+PLAY_TIMER = 0x90                 # G+: u32 game move steps since round start
+COMBO = 0x3254E                   # P+: s16 per side, hits in the current combo
+ACT_HYPER = 0x1D
 
 CHARS = ["Ryu", "Zangief", "Guile", "Morrigan", "Anakaris", "Strider", "Cyclops", "Wolverine",
          "Psylocke", "Iceman", "Rogue", "Captain America", "Spider-Man", "Hulk", "Venom", "Dr. Doom",
@@ -188,6 +211,175 @@ def game_running():
     return pid_of(EXE) is not None
 
 
+DHC_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "arcade_dhc.json")
+
+
+def load_dhc_tables(path=DHC_FILE):
+    """(params, {char id: hyper id}, {(char, hyper): fire step},
+    {(char, hyper): fire step when the hyper connected}) or None. Steps are
+    play_timer game steps from the window opening; fire_frame_hit only exists
+    for hypers whose hit branch runs well past the whiff branch."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            d = json.load(f)
+        hyper = {int(k, 16): int(v["id"], 16) for k, v in d["partner_hyper_id"].items()}
+        key = lambda k: tuple(int(x, 16) for x in k.split(":"))
+        fire = {key(k): int(v) for k, v in d["fire_frame"].items()}
+        fire_hit = {key(k): int(v) for k, v in d.get("fire_frame_hit", {}).items()}
+        return dict(d["params"]), hyper, fire, fire_hit
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+def _nm(c):
+    return CHARS[c] if c < len(CHARS) else "?"
+
+
+class Dhc:
+    """CPU DHCs for one CPU side, polled from the companion loop (many times a
+    frame). One roll per hyper; the poke goes in as late as the window allows
+    (fire frame per character/hyper) so the first hyper does most of its damage;
+    never a DHC out of a hyper that is itself our DHC (no endless chains)."""
+
+    def __init__(self, tables, log):
+        self.params, self.hyper, self.fire, self.fire_hit = tables
+        self.log = log
+        self.seen = False        # ever found the fighters (sanity check, logged once)
+        self.blind = None        # when we started polling a fight without finding them
+        self.reset()
+
+    def reset(self):
+        self.win = None          # point work whose current window we rolled for
+        self.roll = False
+        self.t0 = 0              # play_timer when the current hyper STARTED (act_st 0x1D)
+        self.combo0 = 0          # this side's combo_total then (rises = the hyper hit)
+        self.hyp = None          # (point work, play_timer, combo) at the hyper's start
+        self.fire_hit_at = None  # later fire step if the hyper connects
+        self.fire_at = 0
+        self.chain = None        # partner we DHC'd into (its own hyper gets no roll)
+        self.sent = None         # (point work, partner name) awaiting change_req
+        self.count = 0
+
+    def _combo(self, game, P, side):
+        return struct.unpack("<h", game.read(P + COMBO + 2 * side, 2))[0]
+
+    def _hp(self, game, w):
+        return struct.unpack("<h", game.read(w + PW_HP, 2))[0] if w else 0
+
+    def step(self, game, P, side, G):
+        p = self.params
+        order = struct.unpack("<6Q", game.read(P + ORDER, 48))
+        mine, theirs = order[side * 3:side * 3 + 3], order[(1 - side) * 3:(1 - side) * 3 + 3]
+        b, q = mine[0], mine[1]
+        if not b:
+            self.win = None
+            if not self.seen:
+                self.blind = self.blind or time.time()
+                if time.time() - self.blind > 30:
+                    self.log("Arcade companion: DHC: can't find the fighters in game memory - "
+                             "CPU DHCs are not working in this game version")
+                    self.seen = True
+            return
+        if not self.seen:
+            self.seen = True
+            self.log("Arcade companion: DHC: found the fighters - CPU DHCs active")
+        d = game.read(b, PW_CHAR + 1)
+        act, dly = d[PW_ACT], d[PW_DELAY]
+        # fire steps count from the hyper's start (act_st 0x1D), not from the DHC
+        # window opening (delay_flag, 12-23 steps later) - the table's anchor.
+        # play_timer (G+0x90) = game move steps: same units at any game speed,
+        # and it stops while the game is paused
+        pt = struct.unpack("<I", game.read(G + PLAY_TIMER, 4))[0]
+        if act != ACT_HYPER:
+            self.hyp = None
+        elif self.hyp is None or self.hyp[0] != b:
+            self.hyp = (b, pt, self._combo(game, P, side))
+        if self.sent:                        # did the partner come in WITH a hyper?
+            self._follow(game, b, d)
+        if not (act == ACT_HYPER and dly):
+            if self.win == b:
+                self.win, self.roll = None, False
+            if self.chain == b and act not in (ACT_HYPER, ACT_HYPER - 1):
+                self.chain = None            # the chained hyper is over (0x1C = coming in)
+            return
+        now = time.time()
+        if self.win != b:                    # first poll of a new window: one roll
+            self.win, self.t0, self.combo0, self.roll = b, self.hyp[1], self.hyp[2], False
+            ch, sp = d[PW_CHAR], d[PW_SP]
+            self.fire_at = self._fire_frame(ch, sp)
+            self.fire_hit_at = self.fire_hit.get((ch, sp))
+            if self._why_not(game, b, q, d, theirs) is None:
+                hp = struct.unpack_from("<h", d, PW_HP)[0]
+                team = sum(max(0, self._hp(game, w)) for w in mine if w)
+                chance = (p["p_alt"] if hp < p["alt_hp"] and team >= p["alt_team"] else
+                          p["p_low"] if hp < p["low_hp"] else p["p_base"])
+                self.roll = random.random() < chance
+            return
+        if not self.roll or pt - self.t0 < self.fire_at or d[PW_CHANGE] or not q:
+            return
+        if (self.fire_hit_at and pt - self.t0 < self.fire_hit_at
+                and self._combo(game, P, side) - self.combo0 >= p.get("hit_min_rise", 2)):
+            return                           # it connected: this branch runs longer
+                                             # (a 1-hit rise = blocked/partial: fire_frame)
+        qd = game.read(q, PW_CHAR + 1)
+        if qd[PW_BE] == 0 and struct.unpack_from("<h", qd, PW_HP)[0] > 0 \
+                and qd[PW_CPU_FLAG] == 0 and qd[PW_CHAR] in self.hyper:
+            hid = self.hyper[qd[PW_CHAR]]
+            game.write(q + PW_CPU_NO, bytes([hid]))
+            game.write(q + PW_CPU_FLAG, b"\x01")
+            self.roll, self.chain = False, q
+            self.sent = (_nm(d[PW_CHAR]), q, _nm(qd[PW_CHAR]), now, b)
+            self._follow(game, b, d)
+
+    def _fire_frame(self, ch, sp):
+        return self.fire.get((ch, sp), self.params["default_fire_frame"])
+
+    def _follow(self, game, b, d):
+        """After a poke: wait for the partner to come in with a hyper (or 1.5 s),
+        re-poking if the flag got cleared while the window is still open."""
+        frm, to, name, t, pt = self.sent
+        now = time.time()
+        try:
+            qd = game.read(to, PW_CHAR + 1)
+            pd = game.read(pt, PW_CHAR + 1)
+        except OSError:
+            self.sent = None
+            return
+        if (pd[PW_ACT] == ACT_HYPER and pd[PW_DELAY] and not pd[PW_CHANGE]
+                and qd[PW_BE] == 0 and qd[PW_CPU_FLAG] == 0 and b == pt):
+            hid = self.hyper.get(qd[PW_CHAR])
+            if hid is not None:              # flag got cleared - poke again
+                game.write(to + PW_CPU_NO, bytes([hid]))
+                game.write(to + PW_CPU_FLAG, b"\x01")
+        if b == to and qd[PW_ACT] == ACT_HYPER:
+            self.count += 1
+            self.log("Arcade companion: CPU DHC %s > %s (%d this session)"
+                     % (frm, name, self.count))
+            self.sent = None
+        elif now - t > 1.5:
+            self.sent = None                 # window closed or partner got hit
+
+    def _why_not(self, game, b, q, d, theirs):
+        """None if this hyper may DHC, else the reason it can't."""
+        p = self.params
+        if b == self.chain:
+            return "skip: it's our own DHC"
+        if not q:
+            return "skip: no partner"
+        qd = game.read(q, PW_CHAR + 1)
+        mp = struct.unpack_from("<Q", d, PW_METER)[0]
+        bars = game.read(mp, 1)[0] if 0x10000 < mp < 1 << 47 else 0
+        if struct.unpack_from("<h", qd, PW_HP)[0] <= 0:
+            return "skip: partner KO'd"
+        if qd[PW_CHAR] not in self.hyper:
+            return "skip: no hyper for %s" % _nm(qd[PW_CHAR])
+        if bars < p["min_bars"]:
+            return "skip: %d bars" % bars
+        if self._hp(game, theirs[0]) <= p["kill_hp"]:
+            return "skip: hyper probably kills"
+        return None
+
+
 class Game:
     def __init__(self, pid):
         self.h = k32.OpenProcess(0x0438, False, pid)
@@ -232,7 +424,7 @@ class Companion(threading.Thread):
     """Background companion. settings = {
         'teams': bool, 'pool': [team, ...], 'order': 'random'|'sequential',
         'boss': 'abyss'|'team'|'endless', 'stages': bool, 'stage_pool': [...],
-        'max_rank': bool }
+        'max_rank': bool, 'full_dmg': bool, 'random_colors': bool, 'dhc': bool }
     log(msg) receives every status line; status(text) a short summary."""
 
     MUTEX = "Local\\MvC2RandomizerArcadeCompanion"
@@ -394,6 +586,14 @@ class Companion(threading.Thread):
             else:
                 full_dmg = False          # not where expected - leave the game alone
                 self.log("Arcade companion: damage tables not where expected - full damage NOT applied")
+        dhc = None
+        if s.get("dhc"):
+            tables = load_dhc_tables()
+            if tables:
+                dhc = Dhc(tables, self.log)
+                self.log("Arcade companion: CPU delayed hyper combos (DHC) on")
+            else:
+                self.log("Arcade companion: DHC tables missing - CPU DHCs NOT on")
         if teams_on and s.get("random_teams"):
             self.log("Arcade companion: CPU teams fully random (fight 8: %s)" % s["boss"])
         elif teams_on:
@@ -438,6 +638,8 @@ class Companion(threading.Thread):
             in_arcade = mode == 0 and hf in (1, 2)
             if not in_arcade:
                 forced, used, by_round = None, [], {}      # left arcade -> fresh next run
+                if dhc:
+                    dhc.win = dhc.chain = dhc.sent = None
                 self._sleep(0.05)
                 continue
             if s["boss"] == "endless" and rnd >= 7:
@@ -461,11 +663,16 @@ class Companion(threading.Thread):
                 if routes:                                 # deck carries on: no early repeats
                     self._new_routes(game, "the new run")
             last_round = rnd
+            cpu = 1 if hf == 1 else 0
+            if dhc:
+                try:
+                    dhc.step(game, P, cpu, G)
+                except OSError:
+                    dhc.win = None               # mid-transition read; next poll
             colors_on = bool(s.get("random_colors"))
             if not (teams_on or colors_on) or (rnd == 7 and s["boss"] == "abyss"):
                 self._sleep(0.01)
                 continue
-            cpu = 1 if hf == 1 else 0
             slots = [P + SLOT0 + (pt * 2 + cpu) * SLOT_STRIDE for pt in range(3)]
             cur = [(game.read(x + F_CHAR, 1)[0], game.read(x + F_ASSIST, 1)[0]) for x in slots]
             fill = game.read(P + FILL_BITS + cpu, 1)[0]

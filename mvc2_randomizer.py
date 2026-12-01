@@ -813,7 +813,7 @@ def build_stage_pools(manifest, stages_dir):
                 slot, name, part = (m.group(1).upper(), m.group(2),
                                     m.group(3).lower())
             else:
-                m = re.match(r"^STG([0-9A-F]{2})(POL|TEX)\.BIN$", f, re.I)
+                m = re.match(r"^STG(XX|[0-9A-F]{2})(POL|TEX)\.BIN$", f, re.I)
                 if not m:
                     continue        # unrecognized: assigned via the app
                 slot = m.group(1).upper()
@@ -1006,7 +1006,7 @@ def sync_arcade_ai(rom, enabled, log):
         from mvc2_data import arcade_ai
     except Exception as e:                      # pack missing from this build
         if enabled:
-            print(f"Arcade (WIP): unavailable ({e})")
+            print(f"Arcade: unavailable ({e})")
         return rom, None
     try:
         with open(ARCADE_AI_STATE, encoding="utf-8-sig") as fh:
@@ -1016,7 +1016,7 @@ def sync_arcade_ai(rom, enabled, log):
     try:
         rom, record, msg = arcade_ai.sync(rom, enabled, record)
     except Exception as e:
-        msg = f"Arcade (WIP): skipped ({e})"
+        msg = f"Arcade: skipped ({e})"
         print(msg)
         log.append(msg)
         return rom, None
