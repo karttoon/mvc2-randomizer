@@ -195,6 +195,85 @@ k32 = ctypes.WinDLL("kernel32", use_last_error=True)
 psapi = ctypes.WinDLL("psapi", use_last_error=True)
 k32.OpenProcess.restype = W.HANDLE
 k32.CreateMutexW.restype = W.HANDLE
+k32.VirtualAllocEx.restype = ctypes.c_void_p
+k32.VirtualAllocEx.argtypes = (W.HANDLE, ctypes.c_void_p, ctypes.c_size_t, W.DWORD, W.DWORD)
+k32.VirtualProtectEx.argtypes = (W.HANDLE, ctypes.c_void_p, ctypes.c_size_t, W.DWORD, ctypes.POINTER(W.DWORD))
+
+
+# ---- Corner gate (CPU script op 0x7A = IF_CORNER, ArcadeLogic attract/corner_gate.s). Stock
+# 0x7A is if_ng2, an IF that is never true and that no stock script uses; the arcade pack's
+# corner-only combos sit behind it. The DC build repoints the op at new SH4 code; on Steam
+# if_ng (0x79, used by stock scripts) and if_ng2 were merged into ONE x86 function, so we
+# leave that function alone and point only table slot 0x7A at a small x86 routine of ours:
+# read the 2 parameter bytes like every IF, then true when target_w->wall_flag != 0.
+# Without this, op 0x7A stays false and the corner combos simply never run.
+# RVAs read from the Steam build's code (2026-12-07): cmd_start 0x7F35A0 bounds-checks the
+# op and jumps through cmd_start_jmp[128].
+RVA_CMD_START_JMP = 0xAAD4E0   # cmd_start_jmp[128], 8-byte host pointers
+RVA_IF_EM_VITAL = 0x7F25E0     # op 0x78 (template: cmd_read x2, target_w, tail-jump to if_ck)
+RVA_IF_NG = 0x7F2660           # ops 0x79 AND 0x7A (merged)
+RVA_IF_TEAM_VITAL = 0x7F2700   # op 0x7B
+RVA_CMD_READ = 0x7FCF30        # cmd_read(pl_w, sc, n)
+RVA_IF_CK = 0x7F3A80           # if_ck(pl_w, sc, cond)
+PW_TARGET = 0x2C0              # [20c] target_w (checked in if_em_vital's code below)
+PW_WALL = 0x2AD                # [1fd] wall_flag, s8 (checked in walk_move's code below)
+CORNER_CHECKS = (              # (rva, bytes) that must match before anything is written
+    (0x7F2612, bytes.fromhex("4c8b8fc0020000")),     # if_em_vital: mov r9,[rdi+0x2c0]
+    (0x7EF7DC, bytes.fromhex("0fbe97ad020000")),     # walk_move: movsx edx,byte [rdi+0x2ad]
+    (0x7F35A0, bytes.fromhex("4c8b0a0fb74208460fb604084180f87f")),   # cmd_start
+)
+CORNER_STATS = 0x100           # cave + this: u32 calls, u32 true (for testing)
+CORNER_TAG = bytes.fromhex("53574883ec28488bd9488bfa4533c048b8")
+
+
+def corner_code(cave, base):
+    """x86-64 IF_CORNER routine placed at `cave` (absolute calls: the cave is far from the exe)."""
+    imm = lambda a: struct.pack("<Q", a)
+    return b"".join((
+        CORNER_TAG, imm(base + RVA_CMD_READ),             # push rbx/rdi; save pl_w, sc; r8=0
+        bytes.fromhex("ffd0" "41b802000000" "488bd7" "488bcb" "48b8"), imm(base + RVA_CMD_READ),
+        bytes.fromhex("ffd0" "488b83"), struct.pack("<I", PW_TARGET),          # mov rax,[rbx+target_w]
+        bytes.fromhex("4533c0" "80b8"), struct.pack("<I", PW_WALL), b"\x00",    # cmp byte [rax+wall],0
+        bytes.fromhex("410f95c0" "48b9"), imm(cave + CORNER_STATS),            # setne r8b; mov rcx,stats
+        bytes.fromhex("ff01" "44014104"),                                       # calls++, true += r8d
+        bytes.fromhex("488bd7" "488bcb" "4883c428" "5f" "5b" "48b8"), imm(base + RVA_IF_CK),
+        bytes.fromhex("ffe0"),                                                  # jmp if_ck
+    ))
+
+
+def corner_gate(game, log):
+    """Point op 0x7A at the IF_CORNER routine. Returns the cave address, or None if not applied."""
+    b = game.base
+    slot = b + RVA_CMD_START_JMP + 0x7A * 8
+    try:
+        for rva, want in CORNER_CHECKS:
+            if game.read(b + rva, len(want)) != want:
+                log("Arcade companion: corner gate - game code not as expected (%#x) - NOT applied" % rva)
+                return None
+        tbl = struct.unpack("<4Q", game.read(b + RVA_CMD_START_JMP + 0x78 * 8, 32))
+        if (tbl[0], tbl[1], tbl[3]) != (b + RVA_IF_EM_VITAL, b + RVA_IF_NG, b + RVA_IF_TEAM_VITAL):
+            log("Arcade companion: corner gate - opcode table not as expected - NOT applied")
+            return None
+        if tbl[2] != b + RVA_IF_NG:
+            if game.read(tbl[2], len(CORNER_TAG)) == CORNER_TAG:      # ours, from an earlier attach
+                log("Arcade companion: corner-only CPU combos on (already patched)")
+                return tbl[2]
+            log("Arcade companion: corner gate - op 0x7A already changed by something else - NOT applied")
+            return None
+        cave = k32.VirtualAllocEx(game.h, None, 0x1000, 0x3000, 0x40)   # COMMIT|RESERVE, RWX
+        if not cave:
+            raise OSError("VirtualAllocEx %d" % ctypes.get_last_error())
+        game.write(cave, corner_code(cave, b))
+        old, page = W.DWORD(), slot & ~0xFFF
+        k32.VirtualProtectEx(game.h, page, 0x1000, 0x04, ctypes.byref(old))
+        game.write(slot, struct.pack("<Q", cave))
+        if old.value:
+            k32.VirtualProtectEx(game.h, page, 0x1000, old.value, ctypes.byref(W.DWORD()))
+        log("Arcade companion: corner-only CPU combos on (op 0x7A -> IF_CORNER)")
+        return cave
+    except OSError as e:
+        log("Arcade companion: corner gate failed (%s) - corner-only combos stay off" % e)
+        return None
 
 
 def pid_of(name):
@@ -564,6 +643,7 @@ class Companion(threading.Thread):
         else:
             return
         teams_on = s.get("teams") and (s.get("pool") or s.get("random_teams"))
+        self.corner = corner_gate(game, self.log) if s.get("corner_gate", True) else None
         default_assist = game.read(b + RVA_ASSIST, 59)
         routes = bool(s.get("stages"))
         self._routes, self._deck, self._last_stage = None, [], None

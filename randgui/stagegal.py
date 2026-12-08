@@ -41,6 +41,7 @@ GAME_ABBR = {
     "Mega Man": "MM",
     "Red Earth": "RedE",
     "Dragon Ball Z": "DBZ",
+    "Dragon Ball FighterZ": "DBFZ",
     "Guilty Gear X": "GGX",
     "Kabuki Klash": "KK",
     "Marvel Super Heroes": "MSH",

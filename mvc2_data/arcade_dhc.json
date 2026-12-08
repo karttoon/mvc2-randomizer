@@ -38,7 +38,7 @@
    "name": "Anakaris"
   },
   "05": {
-   "id": "0x03",
+   "id": "0x04",
    "name": "Strider"
   },
   "06": {
@@ -50,7 +50,7 @@
    "name": "Wolverine"
   },
   "08": {
-   "id": "0x04",
+   "id": "0x03",
    "name": "Psylocke"
   },
   "09": {
@@ -154,7 +154,7 @@
    "name": "Cammy"
   },
   "25": {
-   "id": "0x03",
+   "id": "0x05",
    "name": "Dhalsim"
   },
   "26": {
@@ -198,7 +198,7 @@
    "name": "Silver Samurai"
   },
   "30": {
-   "id": "0x0A",
+   "id": "0x00",
    "name": "Omega Red"
   },
   "31": {
@@ -206,7 +206,7 @@
    "name": "Spiral"
   },
   "32": {
-   "id": "0x02",
+   "id": "0x03",
    "name": "Colossus"
   },
   "33": {
