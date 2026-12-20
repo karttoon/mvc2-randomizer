@@ -25,6 +25,8 @@ TEXID = 0x20           # texId offset inside a mesh header
 TOTAL = 0x4C           # strip-bytes offset inside a mesh header
 PCW = 0x00             # param control word: bits 26-24 list type (0 opaque, 2 translucent)
 PORT_MARK = bytes.fromhex("fec0a148")   # constant radius our builder writes in every port mesh header
+BAKED = -3             # i32 at PORT_MARK+8: the mesh carries per-vertex baked light
+POL_MAX = 0x30000      # every slot's POL loads at 0x0CEA0000; the effects' models follow at 0x0CED0000
 SHADE = 6              # TSP bits 7-6: shading (0 decal, 1 modulate)
 ISP = 0x04             # ISP/TSP word: bits 31-29 depth compare (0 Never, 4 Greater)
 TSP = 0x08             # TSP word: bits 5-3 tex U size, 2-0 V size
@@ -72,10 +74,60 @@ def mesh_texids(b, start, end):
     return out
 
 
+def usable_spans(b):
+    """model_spans() with the last one cut at the end of its real meshes. STG03
+    and STG0C keep ~42 KB of non-mesh game data after the last model; a port
+    written over it hangs the stage load (Les Vagas in 0C, 2026-12-20)."""
+    spans = model_spans(b)
+    s, e = spans[-1]
+    mesh = mesh_texids(b, s, e)
+    if mesh:
+        h = mesh[-1] - TEXID
+        end = h + XHDR + struct.unpack_from("<I", b, h + TOTAL)[0]
+        if e - end > 64:
+            spans[-1] = (s, end)
+    return spans
+
+
+def make_room(b, need, draw_index, room=POL_MAX):
+    """Plan for a port model no single stock model can hold: the port overwrites
+    one stock model plus neighbours that first move to the end of the file.
+
+    Returns (dropped model, port offset, {moved model: new offset}, new size) or
+    None. Moving is safe: stock models hold no absolute pointers and the game
+    reaches them through the model table only. The last model of STG03/STG0C
+    stays put - the game data after it is not ours to move or cut off."""
+    spans, full = usable_spans(b), model_spans(b)
+    count = len(spans)
+    fixed = {count - 1} if spans[-1][1] != full[-1][1] else set()
+    largest = max(range(count), key=lambda i: spans[i][1] - spans[i][0])
+    best = None
+    for dropped in dict.fromkeys((draw_index, largest)):
+        if dropped in fixed:
+            continue
+        for first in range(dropped, -1, -1):
+            last = dropped
+            while last + 1 < count and spans[last][1] - spans[first][0] < need:
+                last += 1
+            run = range(first, last + 1)
+            if spans[last][1] - spans[first][0] < need or fixed & set(run):
+                continue
+            at, moved = (len(b) + 31) & ~31, {}
+            for k in run:
+                if k != dropped:
+                    moved[k] = at
+                    at = (at + spans[k][1] - spans[k][0] + 31) & ~31
+            if at <= room and (best is None or at < best[3]):
+                best = (dropped, spans[first][0], moved, at)
+    return best
+
+
 def sort_translucent_strips(pol):
     """Reorder every translucent mesh's strips back-to-front (ascending z avg) and
-    reassign the strip flags (first 0x72, continuations 0xf2). Same file size,
-    only strip bytes within a translucent mesh move.
+    reassign the continuation bit (0x80: clear on the first strip, set on the
+    rest). Every other flag bit stays the strip's own: ports use 0x72/0xf2 or
+    0x50/0xd0, and forcing one onto the other makes pieces of the stage vanish.
+    Same file size, only strip bytes within a translucent mesh move.
 
     PowerVR sorts the translucent list in hardware, so a stage authored on a
     Dreamcast renders correctly whatever order its strips are in; the Steam
@@ -83,7 +135,6 @@ def sort_translucent_strips(pol):
     show their layers wrong. This is a no-op on DC and the fix on Steam - apply
     it to every port unconditionally (opaque meshes are depth-tested, untouched).
     Vendored from CPS2_StageRE/scripts/sort_strips_depth.py."""
-    FIRST, CONT = 0x72, 0xf2
     b = bytearray(pol)
     try:
         mt, mc, trs, tre = header(b)
@@ -119,7 +170,8 @@ def sort_translucent_strips(pol):
                     w = o + XHDR
                     for k, (_z, blob) in enumerate(order):
                         nb = bytearray(blob)
-                        struct.pack_into("<I", nb, 0, FIRST if k == 0 else CONT)
+                        flag = struct.unpack_from("<I", nb, 0)[0] & ~0x80
+                        struct.pack_into("<I", nb, 0, flag | (0x80 if k else 0))
                         b[w:w + len(nb)] = nb
                         w += len(nb)
             o += XHDR + tot
@@ -127,8 +179,9 @@ def sort_translucent_strips(pol):
 
 
 def merge(stock_pol, stock_tex, slot, port_pol, port_tex, draw_index=0, sort=True):
-    """Merge a repacked port into a stock slot. Returns (out_pol, out_tex),
-    both exactly the stock sizes. Raises MergeError on an impossible pairing.
+    """Merge a repacked port into a stock slot. Returns (out_pol, out_tex), both
+    exactly the stock sizes - except that a port too big for any one stock model
+    gets a longer POL (see make_room). Raises MergeError on an impossible pairing.
 
     draw_index is the model-table index the port draws at. Default 0 (the static
     backdrop) is right for 16 slots. STG08 (the Abyss) runs boss code that drives
@@ -144,7 +197,7 @@ def merge(stock_pol, stock_tex, slot, port_pol, port_tex, draw_index=0, sort=Tru
     smt, smc, strs, stre = header(sb)
     srecs = records(sb)
     orecs = records(ob)
-    spans = model_spans(sb)
+    spans = usable_spans(sb)
     ospans = model_spans(ob)
     # DC stub-record rule (CPS2_StageRE notes/30, 2026-10-26): one record must
     # stay free as the zeroed stub the hidden stock meshes sample. On a Dreamcast
@@ -175,21 +228,27 @@ def merge(stock_pol, stock_tex, slot, port_pol, port_tex, draw_index=0, sort=Tru
     victim = draw_index
     if len(blob) > sizes[draw_index]:
         victim = max(range(smc), key=lambda i: sizes[i])
+    port_at, moved, size = spans[victim][0], {}, len(sb)
     if len(blob) > sizes[victim]:
-        raise MergeError(f"port model is {len(blob):,} B, slot {slot}'s largest model frees "
-                         f"only {sizes[victim]:,} - POL would outgrow the slot buffer")
+        plan = make_room(sb, len(blob), draw_index)
+        if plan is None:
+            raise MergeError(f"port model is {len(blob):,} B, slot {slot}'s largest model frees "
+                             f"only {sizes[victim]:,} - POL would outgrow the slot buffer")
+        victim, port_at, moved, size = plan
 
     # switch the port's own meshes to DECAL shading (colour from texture alone),
     # so a slot whose code writes a base colour into "its" model can't tint us.
     # Untextured meshes (texId -1, e.g. a flat sky panel) keep their shading:
     # with decal they have no colour source and a Dreamcast draws nothing there
     # (TVI's SFA2 Suzaku Castle lost its sky, 2026-11-05; Steam ignores it).
+    # Baked-light meshes keep it too: decal would drop their vertex colours.
     j = 0
     while True:
         j = blob.find(PORT_MARK, j)
         if j < 0:
             break
-        if j + 8 <= len(blob) and struct.unpack_from("<I", blob, j + 4)[0] >= 0x80000000:
+        if j + 12 <= len(blob) and (struct.unpack_from("<I", blob, j + 4)[0] >= 0x80000000
+                                    or struct.unpack_from("<i", blob, j + 8)[0] == BAKED):
             j += 4
             continue
         to = j - 0x14
@@ -202,15 +261,21 @@ def merge(stock_pol, stock_tex, slot, port_pol, port_tex, draw_index=0, sort=Tru
             raise MergeError(f"port model holds an absolute pointer ({v:#x}) at +{w:#x}")
 
     # assemble IN PLACE: start from the stock POL, never move a byte
-    out = bytearray(sb)
-    vs, ve = spans[victim]
+    # (moved models go past its end; the port takes the space they leave)
+    out = bytearray(sb) + b"\0" * (size - len(sb))
+    vs = port_at
+    ve = max(spans[k][1] for k in (victim, *moved))
     out[vs:ve] = bytes(blob) + b"\0" * (ve - vs - len(blob))
 
     ptrs = list(struct.unpack_from(f"<{smc}I", sb, smt - POL_RAM))
+    ptrs[victim] = POL_RAM + port_at
+    for k, at in moved.items():
+        ptrs[k] = POL_RAM + at
     if victim != draw_index:
         # port bytes live in the victim's span; swap the two table entries so the
         # port draws at draw_index and the stock model there moves to the victim
         ptrs[draw_index], ptrs[victim] = ptrs[victim], ptrs[draw_index]
+    if victim != draw_index or moved:
         struct.pack_into(f"<{smc}I", out, smt - POL_RAM, *ptrs)
 
     for k in range(smc):
@@ -238,7 +303,8 @@ def merge(stock_pol, stock_tex, slot, port_pol, port_tex, draw_index=0, sort=Tru
             struct.pack_into("<I", body, to - s, struct.unpack_from("<I", body, to - s)[0] & ~0x3F)
             io = off - TEXID + ISP
             struct.pack_into("<I", body, io - s, struct.unpack_from("<I", body, io - s)[0] & 0x1FFFFFFF)
-        out[s:e] = body
+        at = moved.get(k, s)
+        out[at:at + len(body)] = body
 
     # records: port's fill the first slots, the rest become stubs marching past
     # the TEX end (or padded inside it)
@@ -291,6 +357,10 @@ def merge(stock_pol, stock_tex, slot, port_pol, port_tex, draw_index=0, sort=Tru
         raise MergeError(f"the stub at TEX+{stub:#x} isn't zero")
     for k in range(smc):
         s_, e_ = spans[k]
+        if k == victim:
+            s_, e_ = port_at, port_at + len(blob)
+        elif k in moved:
+            s_, e_ = moved[k], moved[k] + e_ - s_
         tids = [struct.unpack_from("<I", out, o)[0] for o in (mesh_texids(out, s_, e_) or [])]
         if k == victim:
             # only real stub records count; 0xFFFFFFFF is the game's "no texture"

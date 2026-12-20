@@ -71,7 +71,7 @@ def parse(pol, tex):
             q, stop, vs = j + HDR, j + HDR + total, []
             while q + 8 <= stop:
                 flags, cnt = struct.unpack_from("<II", b, q)
-                if cnt == 0 or cnt > 64:
+                if cnt == 0 or q + 8 + cnt * 32 > stop:
                     break
                 for k in range(cnt):
                     o = q + 8 + k * 32

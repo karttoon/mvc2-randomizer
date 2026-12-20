@@ -51,18 +51,49 @@ GAME_ABBR = {
     "Street Fighter III: 3rd Strike": "SF3S",
     "Street Fighter III: New Generation": "SF3NG",
     "X-Men: Children of the Atom": "CotA",
+    "Ultimate Marvel vs. Capcom 3": "UMvC3",
+    "Tatsunoko vs. Capcom: Ultimate All-Stars": "TvCUAS",
 }
+_TAGS = {"mtime": None, "tags": {}}      # stages.json "gameTags", re-read when it changes
+
+
+def _gallery_tags():
+    """{game: tag} the gallery itself ships (optional "gameTags" in stages.json),
+    so a new game can get its tag without an app release."""
+    path = os.path.join(config.STAGES, "stages.json")
+    try:
+        mt = os.path.getmtime(path)
+    except OSError:
+        return {}
+    if mt != _TAGS["mtime"]:
+        tags = (manifest() or {}).get("gameTags")
+        _TAGS.update(mtime=mt, tags={k: v for k, v in tags.items()
+                                     if isinstance(v, str) and v.strip()}
+                     if isinstance(tags, dict) else {})
+    return _TAGS["tags"]
+
+
+def derive_abbr(game):
+    """Tag for a game nobody listed: "vs" -> v, numbers and roman numerals kept
+    whole, capitals inside a word counted (FighterZ -> FZ)."""
+    out = ""
+    for w in re.findall(r"[A-Za-z0-9]+", game):
+        if w.lower() in ("vs", "versus"):
+            out += "v"
+        elif w.isdigit() or re.fullmatch(r"[IVX]{2,}", w):
+            out += w
+        elif w.isupper():
+            out += w[0]
+        else:
+            out += "".join(c for c in w if c.isupper())
+    return out if len(out) > 1 else game
 
 
 def game_abbr(game):
-    """Short tag for a game name (explicit map, else the words' capitals)."""
+    """Short tag for a game name: the gallery's own, else our list, else derived."""
     if not game:
         return ""
-    if game in GAME_ABBR:
-        return GAME_ABBR[game]
-    caps = "".join(w[0] for w in re.findall(r"[A-Za-z0-9]+", game)
-                   if w[:1].isupper())
-    return caps or game[:6]
+    return _gallery_tags().get(game) or GAME_ABBR.get(game) or derive_abbr(game)
 
 
 def display_name(v):

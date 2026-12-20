@@ -383,13 +383,14 @@ def mark_protected_notified():
 
 
 FIT_CACHE = "slot_fits.json"
+FIT_RULES = 5           # bump when the merge rules change (recomputes the fit map)
 
 
 def _fit_sig():
     """Fingerprint of everything the fit map depends on: the port files
-    (name, size, mtime, imported) and the app version (merge rules)."""
+    (name, size, mtime, imported), the app version and the merge rules."""
     import stagegal
-    sig = [config.VERSION]
+    sig = [config.VERSION, FIT_RULES]
     for title, vs in stagegal.sections():
         if not title.startswith("Ports"):
             continue
@@ -456,6 +457,9 @@ def stage_fit_detail_compute():
     cache = os.path.join(config.STAGES, "repack_cache")
     bins = config.STAGES + "/bins"
     mb = lambda n: f"{n / 1048576:.2f} MB"
+    blocked = lambda reason: (
+        "its 3D model is too big for this slot" if "largest model" in reason else
+        "no room left in this slot's textures for the hidden-stage stub")
     ports, never = [], {}      # never: key -> reason it can't go in ANY slot
     for title, vs in stagegal.sections():
         if not title.startswith("Ports"):
@@ -492,10 +496,11 @@ def stage_fit_detail_compute():
         for key, pol, tex, rp in ports:
             raw = engine.port_as_is({"pol": pol, "tex": tex}, spol, stex)
             if raw:                                # fits as is - no repack needed
-                if stagemerge.merge_ok(spol, stex, sid, *raw)[0]:
+                ok, reason = stagemerge.merge_ok(spol, stex, sid, *raw)
+                if ok:
                     keys.add(key)
                 else:
-                    no[key] = "no room left in this slot's textures for the hidden-stage stub"
+                    no[key] = blocked(reason)
                 continue
             if rp is None:
                 no[key] = "couldn't be repacked - Training only"
@@ -513,10 +518,12 @@ def stage_fit_detail_compute():
                 no[key] = f"needs {pr} texture pages, slot has room for {sr - 1}"
             elif pb > sb:
                 no[key] = f"textures {mb(pb)} > slot's {mb(sb)}"
-            elif not stagemerge.merge_ok(spol, stex, sid, rpol, rtex)[0]:
-                no[key] = "no room left in this slot's textures for the hidden-stage stub"
             else:
-                keys.add(key)
+                ok, reason = stagemerge.merge_ok(spol, stex, sid, rpol, rtex)
+                if ok:
+                    keys.add(key)
+                else:
+                    no[key] = blocked(reason)
         fit[sid], why[sid] = keys, no
     return fit, why
 

@@ -34,12 +34,13 @@ RVA_PTR_G = 0x2EDF580          # -> game globals
 PICKER_SIG = bytes.fromhex("4056415541564883ec30488b15")
 THR_STOCK = struct.pack("<32H", *range(79, 2560, 80))
 THR_MAX_RANK = bytes(62) + THR_STOCK[62:]     # thr[0..30]=0 -> rank 31 within 5 s
-# CPU damage scale (ArcadeLogic, verified 2026-10-26): damage x tbl[idx]/32 for a CPU
-# attacker / a CPU victim; idx is a difficulty byte the game never writes (0), so a
-# CPU always deals AND takes 24/32 = 75%. Entry 0 -> 32 = 100%, like a human.
-RVA_DMG_ATK, RVA_DMG_VIC = 0xA6F58E, 0xA6F5AE
-DMG_STOCK = bytes([24, 24, 26, 26, 28, 28, 28, 28])
-DMG_FULL = bytes([32]) + DMG_STOCK[1:]
+# CPU damage scale (Dreamcast, ArcadeLogic 2026-10-26): damage x tbl[idx]/32 for a CPU
+# attacker / a CPU victim; idx is the CPU level byte (0 on Dreamcast), so a CPU deals
+# AND takes 24/32 = 75%. Every entry under 32 -> 32 = 100%, like a human.
+# Addresses read from the Steam build's own damage routine, 0x14063cd30 (2026-12-20).
+RVA_DMG_ATK, RVA_DMG_VIC = 0xA980C0, 0xA980E0
+DMG_STOCK = bytes([24, 24, 26, 26] + [x for v in range(28, 41, 2) for x in [v] * 4])
+DMG_FULL = bytes(max(x, 32) for x in DMG_STOCK)
 ROUTE_STOCK = bytes.fromhex("0001020304050608010304060502070806050007010302080306020407010508")
 SLOT0, SLOT_STRIDE = 0x3DB8, 0x738
 F_ACTIVE, F_CHAR, F_ASSIST = 0x0001, 0x4478 - SLOT0, 0x440D - SLOT0
@@ -659,7 +660,7 @@ class Companion(threading.Thread):
         full_dmg = bool(s.get("full_dmg"))
         if full_dmg:
             tables = (RVA_DMG_ATK, RVA_DMG_VIC)
-            if all(game.read(b + r, 8) in (DMG_STOCK, DMG_FULL) for r in tables):
+            if all(game.read(b + r, 32) in (DMG_STOCK, DMG_FULL) for r in tables):
                 for r in tables:
                     game.write(b + r, DMG_FULL)
                 self.log("Arcade companion: CPU deals and takes full damage (stock: 75%)")
@@ -704,7 +705,7 @@ class Companion(threading.Thread):
                 if s.get("max_rank") and game.read(b + RVA_RANK_THR, 64) == THR_STOCK:
                     game.write(b + RVA_RANK_THR, THR_MAX_RANK)
                     self.log("Arcade companion: rank table was reset by the game - re-applied")
-                if full_dmg and any(game.read(b + r, 8) == DMG_STOCK
+                if full_dmg and any(game.read(b + r, 32) == DMG_STOCK
                                     for r in (RVA_DMG_ATK, RVA_DMG_VIC)):
                     for r in (RVA_DMG_ATK, RVA_DMG_VIC):
                         game.write(b + r, DMG_FULL)

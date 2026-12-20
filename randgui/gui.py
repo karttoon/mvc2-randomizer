@@ -2710,6 +2710,24 @@ class App(onboard.OnboardMixin):
             ml._img = None
             mf.config(highlightbackground="#aaaaaa", highlightcolor="#aaaaaa")
 
+    def _stage_scroll_restore(self, top):
+        """Put the card list back at pixel `top` after a rebuild, then scroll just
+        enough to bring the selected card fully into view."""
+        self.root.update_idletasks()         # lay the new cards out first
+        cv, inner = self.stg_canvas, self.stg_inner
+        total, view = inner.winfo_reqheight(), cv.winfo_height()
+        cv.configure(scrollregion=(0, 0, inner.winfo_reqwidth(), total))
+        card = self._stg_cards.get((self._stg_cur_variant or {}).get("key"))
+        if card:
+            y = card[0].winfo_rooty() - inner.winfo_rooty()
+            h = card[0].winfo_height()
+            if y + h + 8 > top + view:
+                top = y + h + 8 - view
+            if y - 8 < top:
+                top = y - 8
+        top = max(0, min(top, total - view))
+        cv.yview_moveto(top / max(1, total))
+
     def _stage_cards_build(self):
         for w in self.stg_inner.winfo_children():
             w.destroy()
@@ -2915,6 +2933,7 @@ class App(onboard.OnboardMixin):
         key = v["key"]
         vis = list(self._stg_visible)
         idx = next((i for i, x in enumerate(vis) if x["key"] == key), None)
+        top, slot = self.stg_canvas.canvasy(0), self.stg_tree.selection()
         stagegal.set_verdict(key, verdict)
         if verdict is None:
             self._stage_new.add(key)
@@ -2938,6 +2957,8 @@ class App(onboard.OnboardMixin):
             self._stage_clear_selection()
         else:
             self._stage_clear_selection()
+        if self.stg_tree.selection() == slot:    # same list: stay where we were
+            self._stage_scroll_restore(top)
         self.stg_canvas.focus_set()
 
     # ---- playlists (Stage Gallery side) ----
@@ -3046,11 +3067,20 @@ class App(onboard.OnboardMixin):
                 self._refresh_verdict_lbl()
                 self._stage_update_tree_row()
                 self._update_stage_counts()
+        top = self.stg_canvas.canvasy(0)
+        idx = next((i for i, x in enumerate(self._stg_visible)
+                    if x["key"] == v["key"]), 0)
         now = stagegal.playlist_toggle(name, v["key"])
         self._stg_pl_refresh()
         self._stage_cards_build()
         if v["key"] in self._stg_cards:
             self._stage_select_variant(v)
+        elif self._stg_visible:              # a filter hid it: on to its neighbour
+            self._stage_select_variant(
+                self._stg_visible[min(idx, len(self._stg_visible) - 1)])
+        else:
+            self._stage_clear_selection()
+        self._stage_scroll_restore(top)
         self.stg_canvas.focus_set()
         self.logln(f"{'Added' if now else 'Removed'} {v['name']} "
                    f"{'to' if now else 'from'} playlist '{name}'.")
@@ -4802,14 +4832,15 @@ class App(onboard.OnboardMixin):
         txt = {"installed": "In your game now: smarter CPU",
                "stock": "In your game now: original CPU",
                "ours-old": "In your game now: an older smarter-CPU version",
-               "foreign": "In your game now: CPU files changed by another mod - left alone",
+               "foreign": "In your game now: a CPU this app doesn't know (newer build or other mod) - left alone",
                "no-game": "Game folder not set (Settings)"}.get(st, f"Can't read: {st}")
         pending = ((want and st in ("stock", "ours-old"))
                    or (not want and st in ("installed", "ours-old")))
         if pending:
             txt += ("   ->   " + ("smarter CPU goes in" if want else "original CPU comes back")
                     + " on the next Apply to game / launch")
-        self.arc_ai_lbl.config(text=f"{txt}      (version {ver or '?'})",
+        lbl = "app has version" if st == "foreign" else "version"
+        self.arc_ai_lbl.config(text=f"{txt}      ({lbl} {ver or '?'})",
                                foreground="#8a5a00" if pending or st == "foreign"
                                else "#555")
 
