@@ -112,7 +112,7 @@ DEFAULT_CONFIG_CONTENT = {
     "randomize_stages": True,
     "randomize_fx": True,
     "include_unreviewed": True,
-    "distribute_ports": False,
+    "distribute_ports": True,
     "stage_playlist": None,
     "fx_mode": "Default",
     "fx_chaos_seed": 0,
@@ -2060,7 +2060,7 @@ def main():
         rom, stage_log = randomize_stages(rom, DEFAULT_STAGES,
                                           args.quiet, args.dry_run,
                                           only_selected,
-                                          config.get("distribute_ports", False),
+                                          config.get("distribute_ports", True),
                                           load_stage_playlist(
                                               config.get("stage_playlist")))
         run_log.extend(stage_log)

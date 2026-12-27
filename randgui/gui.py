@@ -62,6 +62,15 @@ class App(onboard.OnboardMixin):
         activity.session_start("app")
         root.report_callback_exception = self._report_callback_exception
         self._had_config = os.path.exists(config.CONFIG_JSON)
+        if self._had_config:
+            # Cross-slot stages is on for everyone now (it's what makes playlists
+            # of ports fill every slot). Switch existing installs over once;
+            # turning it off afterwards in Settings sticks.
+            cfg = randomize.get_config()
+            if not cfg.get("cross_slot_on_v1"):
+                if not cfg.get("distribute_ports"):
+                    randomize.set_config_key("distribute_ports", True)
+                randomize.set_config_key("cross_slot_on_v1", True)
         # Relocate pre-1.0.3 root state files and ensure dirs BEFORE any tab
         # reads verdicts/config from the new data/ folder.
         config.migrate_state()
@@ -234,7 +243,7 @@ class App(onboard.OnboardMixin):
                        "time, instant after that). Needs Stages switched on (Home tab)."
                   ).pack(anchor="w", pady=(2, 6))
         self.ports_var = tk.BooleanVar(
-            value=bool(randomize.get_config().get("distribute_ports", False)))
+            value=bool(randomize.get_config().get("distribute_ports", True)))
         ttk.Checkbutton(t, text="Distribute ported stages across all slots",
                         variable=self.ports_var,
                         command=self._on_ports_toggle).pack(anchor="w")
@@ -1893,6 +1902,8 @@ class App(onboard.OnboardMixin):
         self.slock_row_boxes = {}
         self.slock_row_maps = {}
         self.slock_row_titles = {}
+        self.slock_thumbs = {}
+        self._slock_thumb_refs = {}
         # Rows come from the fixed slot list (not the manifest), so they exist
         # even when the app started before the gallery was downloaded.
         for r, sid in enumerate(stagegal.SLOTS):
@@ -1906,6 +1917,10 @@ class App(onboard.OnboardMixin):
             box.grid(row=r, column=2, sticky="ew", padx=(4, 8), pady=3)
             box.bind("<<ComboboxSelected>>",
                      lambda e, s=sid: self._slock_row_changed(s))
+            # preview of the locked stage, like the palette lock thumbnails
+            th = ttk.Label(sgrid, anchor="center")
+            th.grid(row=r, column=3, sticky="e", pady=2)
+            self.slock_thumbs[sid] = th
             self.slock_row_vars[sid] = var
             self.slock_row_boxes[sid] = box
             self.slock_row_maps[sid] = {}
@@ -1957,7 +1972,7 @@ class App(onboard.OnboardMixin):
         if getattr(self, "splay_combo", None) is not None:
             self._splay_refresh()
         cfg = randomize.get_config()
-        dp = bool(cfg.get("distribute_ports", False))
+        dp = bool(cfg.get("distribute_ports", True))
         # Same eligibility as Randomize: kept only, unless Setup allows
         # unreviewed items too (then everything but rejected).
         inc_unrev = bool(cfg.get("include_unreviewed", True))
@@ -2029,6 +2044,12 @@ class App(onboard.OnboardMixin):
                 dead += [("☠", v, why.get(v["key"], "doesn't fit this slot"))
                          for v in all_ports
                          if v["key"] not in here and not rejected(v)]
+            elif sid != stagegal.TRAINING:
+                # Cross-slot off: ports only go in Training. List them anyway
+                # (greyed, with the fix) so they don't just seem to be missing.
+                dead += [("☠", v, "Cross-slot stages is off (Settings tab) - "
+                          "ports only go in Training")
+                         for v in all_ports if not rejected(v)]
             dispmap, values, deadmap = {}, ["(random)"], {}
             for v in pool:
                 kind = stagegal.KIND_LABEL.get(v["kind"], v["kind"])
@@ -2066,6 +2087,26 @@ class App(onboard.OnboardMixin):
             self.slock_row_vars[sid].set(
                 next((d for d, v in dispmap.items() if v["key"] == cur),
                      "(random)"))
+            self._slock_thumb(sid, next((v for v in dispmap.values()
+                                         if v["key"] == cur), None))
+
+    SLOCK_THUMB_W = 120
+
+    def _slock_thumb(self, sid, v):
+        """Show the locked stage's preview at the end of its row (blank when
+        the slot is random)."""
+        lbl = getattr(self, "slock_thumbs", {}).get(sid)
+        if lbl is None:
+            return
+        if not v:
+            lbl.config(image=""); self._slock_thumb_refs.pop(sid, None)
+            return
+        try:
+            img = ImageTk.PhotoImage(stagegal.thumb_image(v, width=self.SLOCK_THUMB_W))
+            self._slock_thumb_refs[sid] = img
+            lbl.config(image=img)
+        except Exception:
+            lbl.config(image=""); self._slock_thumb_refs.pop(sid, None)
 
     @staticmethod
     def _stage_port_sig():
@@ -2118,6 +2159,7 @@ class App(onboard.OnboardMixin):
         self.slock_status.config(foreground="#177245")
         v = self.slock_row_maps.get(sid, {}).get(label)
         stagegal.set_lock(sid, v["key"] if v else None)
+        self._slock_thumb(sid, v)
         self.slock_status.config(
             text=(f"STG {sid} locked." if v else f"STG {sid} set to random."))
         self.logln(f"Stage {sid} " + (
@@ -2128,6 +2170,7 @@ class App(onboard.OnboardMixin):
         for sid in list(self.slock_row_boxes):
             stagegal.set_lock(sid, None)
             self.slock_row_vars[sid].set("(random)")
+            self._slock_thumb(sid, None)
         self.slock_status.config(text="All stage slots set to random.")
         self.logln("Cleared all stage locks (random).")
 
@@ -2153,6 +2196,9 @@ class App(onboard.OnboardMixin):
         name = self.splay_var.get()
         randomize.set_config_key("stage_playlist",
                                  None if name == self.SPLAY_ALL else name)
+        if name != self.SPLAY_ALL:
+            self._splay_offer_cross_slot(name)
+            self._slock_populate()          # cross-slot may have changed
         self._splay_refresh()
         self.logln("Stages now randomize from: " + name + ".")
 
@@ -2164,7 +2210,7 @@ class App(onboard.OnboardMixin):
         import random as _r
         keys = set(stagegal.playlist_keys(name))
         verdicts = stagegal.load_verdicts()
-        dp = bool(randomize.get_config().get("distribute_ports", False))
+        dp = bool(randomize.get_config().get("distribute_ports", True))
         self._slock_populate(sync=True)        # makes sure the fit map is fresh
         opts = {sid: vs for sid, _s, vs in stagegal.slot_lock_options(
             distribute_ports=dp, slot_fits=self._slot_fits if dp else None)}
@@ -2188,6 +2234,33 @@ class App(onboard.OnboardMixin):
                 plan[sid] = (d, "stock")
         return plan
 
+    def _splay_offer_cross_slot(self, name):
+        """With Cross-slot stages off, ported stages only go in Training, so a
+        playlist of ports would leave 16 slots on stock. Offer to turn it on.
+        Returns False if the user cancels."""
+        if randomize.get_config().get("distribute_ports", True):
+            return True
+        keys = set(stagegal.playlist_keys(name))
+        ports = [v for t, vs in stagegal.sections() if t.startswith("Ports")
+                 for v in vs if v["key"] in keys]
+        if not ports:
+            return True
+        ans = messagebox.askyesnocancel(
+            "Cross-slot stages is off",
+            f"{len(ports)} of the stages in '{name}' are ported stages. With "
+            "Cross-slot stages off they can only go in the Training slot, so "
+            "every other slot would get its stock Capcom stage.\n\n"
+            "Turn on Cross-slot stages now? (Settings tab - you can turn it "
+            "off again there.)")
+        if ans is None:
+            return False
+        if ans:
+            randomize.set_config_key("distribute_ports", True)
+            if getattr(self, "ports_var", None) is not None:
+                self.ports_var.set(True)
+            self.logln("Cross-slot ported stages enabled.")
+        return True
+
     def on_fill_locks_from_playlist(self):
         name = self.splay_var.get()
         pls = stagegal.load_playlists()["playlists"]
@@ -2200,6 +2273,8 @@ class App(onboard.OnboardMixin):
             name = stagegal.load_playlists()["editing"] or sorted(pls)[0]
         if not pls.get(name):
             messagebox.showinfo("Empty playlist", f"'{name}' has no stages yet.")
+            return
+        if not self._splay_offer_cross_slot(name):
             return
         plan = self._splay_plan(name)
         from_pl = {s: v for s, (v, how) in plan.items() if how == "playlist"}
@@ -2575,6 +2650,7 @@ class App(onboard.OnboardMixin):
                 short = f"★ {short}"      # star: this slot has new (unreviewed) stages
             self.stg_tree.insert("", "end", iid=str(i), text=short,
                                  values=(f"{n}/{len(vs)}",))
+        self._stg_pl_tree_row()
         if self._stage_secs:
             sel = keep[0] if keep and self.stg_tree.exists(keep[0]) else "0"
             self.stg_tree.selection_set(sel)   # fires _on_stage_slot
@@ -2677,9 +2753,17 @@ class App(onboard.OnboardMixin):
         sel = self.stg_tree.selection()
         if not sel or not self._stage_secs:
             return []
+        if sel[0].startswith(self.PL_IID):
+            return self._stg_pl_variants(sel[0][len(self.PL_IID):])
         return self._stage_secs[int(sel[0])][1]
 
     def _on_stage_slot(self):
+        sel = self.stg_tree.selection()
+        if sel and sel[0].startswith(self.PL_IID):
+            name = sel[0][len(self.PL_IID):]
+            if name != stagegal.load_playlists()["editing"]:
+                stagegal.playlist_set_editing(name)
+                self._stg_pl_refresh()
         self._stage_cards_build()
         if self._stg_visible:
             self._stage_select_variant(self._stg_visible[0])
@@ -2914,6 +2998,9 @@ class App(onboard.OnboardMixin):
         sel = self.stg_tree.selection()
         if not sel or not self._stage_secs:
             return
+        if sel[0].startswith(self.PL_IID):
+            self._stg_pl_tree_row()
+            return
         title, vs = self._stage_secs[int(sel[0])]
         verdicts = stagegal.load_verdicts()
         n = sum(1 for x in vs if verdicts.get(x["key"]) != "delete")
@@ -2974,6 +3061,57 @@ class App(onboard.OnboardMixin):
         self.stg_pl_var.set(d["editing"] or "")
         self._stg_pl_keys = set(d["playlists"].get(d["editing"]) or [])
         self._stg_pl_update_btn()
+        self._stg_pl_tree_row()
+
+    PL_IID = "pl:"                  # tree rows "pl:<name>", one per playlist
+
+    def _stg_pl_variants(self, name=None):
+        """The stages in a playlist (default: the one being edited), in the
+        order they were added (ones not downloaded / no longer in the gallery
+        are skipped)."""
+        by_key = {}
+        for _t, vs in getattr(self, "_stage_secs", []):
+            for v in vs:
+                by_key.setdefault(v["key"], v)
+        if name is None:
+            keys = self._stg_pl_current_keys()
+        else:
+            keys = stagegal.playlist_keys(name)
+        return [by_key[k] for k in keys if k in by_key]
+
+    def _stg_pl_tree_row(self):
+        """Keep one '♫ <playlist>' entry per playlist at the top of the stage
+        list: every stage in it, whatever slot or game it's from, in one place."""
+        tree = getattr(self, "stg_tree", None)
+        if tree is None or not getattr(self, "_stage_secs", None):
+            return
+        d = stagegal.load_playlists()
+        names = sorted(d["playlists"], key=str.lower)
+        want = [self.PL_IID + n for n in names]
+        try:
+            tree.tag_configure("pl", foreground="#1a5fb4")
+            sel = tree.selection()
+            lost = False
+            for k in tree.get_children():
+                if k.startswith(self.PL_IID) and k not in want:
+                    lost = lost or (k,) == sel
+                    tree.delete(k)
+            verdicts = stagegal.load_verdicts()
+            for i, (iid, n) in enumerate(zip(want, names)):
+                vs = self._stg_pl_variants(n)
+                ok = sum(1 for v in vs if verdicts.get(v["key"]) != "delete")
+                vals = (f"{ok}/{len(vs)}",)      # same "usable/total" as the slots
+                if tree.exists(iid):
+                    tree.item(iid, text=f"♫ {n}", values=vals)
+                    tree.move(iid, "", i)
+                else:
+                    tree.insert("", i, iid=iid, text=f"♫ {n}", values=vals,
+                                tags=("pl",))
+            if lost:              # renamed / deleted while shown
+                ed = self.PL_IID + (d["editing"] or "")
+                tree.selection_set(ed if tree.exists(ed) else "0")
+        except tk.TclError:
+            pass
 
     def _stg_pl_update_btn(self):
         name = self.stg_pl_var.get()
@@ -3088,7 +3226,7 @@ class App(onboard.OnboardMixin):
 
     def _stage_next_slot(self):
         """Move to the next stage slot that has visible stages. True if moved."""
-        kids = list(self.stg_tree.get_children())
+        kids = [k for k in self.stg_tree.get_children() if not k.startswith(self.PL_IID)]
         sel = self.stg_tree.selection()
         start = kids.index(sel[0]) if sel and sel[0] in kids else -1
         for step in range(1, len(kids) + 1):

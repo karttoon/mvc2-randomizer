@@ -30,7 +30,8 @@ every kept palette goes into the pool, so the more you like, the more variety yo
 
 202 stages for MvC2's 17 stage slots: 83 retextures of the original stages, 103 ports
 from other games and 16 brand-new originals. Keep the ones you like (green), reject the
-rest (red), and group favorites into playlists. Ports and originals can go into any
+rest (red), and group favorites into playlists - each playlist is listed at the top of
+the Stage Gallery so you can see everything in it. Ports and originals can go into any
 stage slot, not just Training.
 
 ![Stage Gallery - Clock Tower (snowy), rejected stages shown](docs/images/stage-gallery.png)
@@ -173,9 +174,10 @@ came from. Stages without a preview get a card that says what they are:
 ## Locks, mixes and sharing
 
 - **Locks** - pin a palette to a character's button, or a stage to a slot, so it never
-  changes. On the Locks tab your own stages are marked ★ at the top of each slot's list.
+  changes. Each locked palette and stage shows a preview. On the Locks tab your own stages
+  are marked ★ at the top of each slot's list.
 - **Cross-slot stages** (Settings, on by default) - ported and original stages can go in any
-  slot they fit, not just Training.
+  slot they fit, not just Training. Updating to 1.0.18 turns it on once for existing installs.
 - **Your mix** - pick the six palettes you want for a character (one per button) right in
   the Palette Gallery.
 - **Export game file** (Home) - save your finished game file for someone who just wants
