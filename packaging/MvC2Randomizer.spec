@@ -29,6 +29,8 @@ HIDDEN = [
     "mvc2_data.arcade_ai", "mvc2_data.ai_pack_apply", "mvc2_data.arcade_companion",
     # game check / backup / restore, and the activity log
     "mvc2_data.gamecheck", "activity",
+    # HTTPS with a bundled certificate list as fallback (mvc2_data/net.py)
+    "mvc2_data.net", "certifi",
     # onboarding: Home checklist, import from a game file, update checks
     "onboard", "importer", "updates",
 ]

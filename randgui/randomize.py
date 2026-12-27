@@ -1297,8 +1297,9 @@ def arcade_pack_info():
 
 def _fetch(url, limit=64 << 20):
     import urllib.request
+    from mvc2_data import net
     req = urllib.request.Request(url, headers={"User-Agent": f"MvC2Randomizer/{config.VERSION}"})
-    with urllib.request.urlopen(req, timeout=30) as r:
+    with net.urlopen(req, timeout=30) as r:
         data = r.read(limit + 1)
     if len(data) > limit:
         raise ValueError("download is larger than expected")

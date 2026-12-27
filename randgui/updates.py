@@ -58,7 +58,8 @@ def _download(url, size, status=None):
     import urllib.request
     req = urllib.request.Request(url, headers={"User-Agent": f"MvC2Randomizer/{config.VERSION}"})
     buf, got, step = [], 0, 0
-    with urllib.request.urlopen(req, timeout=60) as r:
+    from mvc2_data import net
+    with net.urlopen(req, timeout=60) as r:
         while True:
             chunk = r.read(256 * 1024)
             if not chunk:

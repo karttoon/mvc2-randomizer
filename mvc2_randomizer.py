@@ -26,7 +26,6 @@ import struct
 import sys
 import zipfile
 import zlib
-import urllib.request
 
 from PIL import Image
 
@@ -1431,7 +1430,8 @@ def do_gallery_download(skins_dir):
 
     print("Downloading archive...")
     try:
-        response = urllib.request.urlopen(SKINS_REPO_ZIP)
+        from mvc2_data import net
+        response = net.urlopen(SKINS_REPO_ZIP)
         total = int(response.headers.get("Content-Length", 0))
         chunk_size = 256 * 1024  # 256 KB chunks
         chunks = []
