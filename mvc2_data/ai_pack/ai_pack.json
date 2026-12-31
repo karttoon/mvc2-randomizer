@@ -1,7 +1,7 @@
 {
  "format": 1,
- "built": "2026-12-14 16:19",
- "source": "cand_1214e.arc",
+ "built": "2026-12-30 13:51",
+ "source": "cand_1230a.arc",
  "entries": [
   {
    "idx": 504,
@@ -1133,7 +1133,7 @@
    "name": "PL07_AI_SCRIPT_02.BIN",
    "stock_md5": "3fcfbb6c5b62bd30cb4730d070413331",
    "stock_size": 1528,
-   "md5": "2162849bf29c0e645ad7fc7e51fddf70",
+   "md5": "4bf2c2213df252689b8fed4624de0929",
    "size": 1595,
    "file": "entries/629.bin"
   },
@@ -1187,7 +1187,7 @@
    "name": "PL0D_AI_SCRIPT_02.BIN",
    "stock_md5": "7834a320ed13595b8bae7538d679cdfe",
    "stock_size": 1885,
-   "md5": "2613d8f81e617e27ec091e50a6370274",
+   "md5": "2de50ab376247c0eea9a03409cf24d68",
    "size": 2082,
    "file": "entries/635.bin"
   },
@@ -1205,7 +1205,7 @@
    "name": "PL0F_AI_SCRIPT_02.BIN",
    "stock_md5": "9000ef3f0dc7a429fa4d4d2e29b94367",
    "stock_size": 1717,
-   "md5": "8ced8aa97fdba7d78b860de21bd2f32f",
+   "md5": "68c8ab2c18c2a729eb111c82b259144d",
    "size": 1875,
    "file": "entries/637.bin"
   },
@@ -1457,7 +1457,7 @@
    "name": "PL2B_AI_SCRIPT_02.BIN",
    "stock_md5": "60e1775efc65668e4f1b537413ad326c",
    "stock_size": 1514,
-   "md5": "b4e5dfb454388c8243171899449ebc0c",
+   "md5": "1b1c49eed496ce9a16b5ebfecb2fbca9",
    "size": 1579,
    "file": "entries/665.bin"
   },
@@ -1511,7 +1511,7 @@
    "name": "PL31_AI_SCRIPT_02.BIN",
    "stock_md5": "b96782d3dab33008c618ce8a9638717e",
    "stock_size": 1869,
-   "md5": "73c42838b5b42357e243a85d78511ff5",
+   "md5": "8431c4d9ddb223f0d6d20049c7424eb2",
    "size": 1953,
    "file": "entries/671.bin"
   },
@@ -1565,7 +1565,7 @@
    "name": "PL37_AI_SCRIPT_02.BIN",
    "stock_md5": "b96782d3dab33008c618ce8a9638717e",
    "stock_size": 1869,
-   "md5": "8b06c6c16a2e5167144058877f631aea",
+   "md5": "1b9d49e325f9e5b6f95f5ea29580c2f1",
    "size": 1953,
    "file": "entries/677.bin"
   },
@@ -1583,7 +1583,7 @@
    "name": "PL39_AI_SCRIPT_02.BIN",
    "stock_md5": "d7f1afedb39195ad44d83664f0f365b2",
    "stock_size": 1615,
-   "md5": "8a05dd9ed4576e6a074bd08458d593fb",
+   "md5": "8a8f379fb4fdf2106d8cb9acf15ce1b1",
    "size": 1647,
    "file": "entries/679.bin"
   },

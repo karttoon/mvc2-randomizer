@@ -29,6 +29,37 @@ import onboard
 
 APP_TITLE = "MvC2 Randomizer"
 
+# Locks tab stage effect icons (Segoe UI Emoji draws them in one colour)
+SFX_GLYPH = {"snow": "\u2744", "bats": "\U0001F987", "rats": "\U0001F400",
+             "vulture": "\U0001F985"}
+SFX_ON_BG, SFX_OFF_BG = "#cdeccd", "#ececec"
+
+
+class _HoverTip:
+    """Minimal hover tooltip; text() is called each time it shows."""
+    def __init__(self, widget, text):
+        self.w, self.text, self.tip = widget, text, None
+        widget.bind("<Enter>", self._show, add="+")
+        widget.bind("<Leave>", self._hide, add="+")
+        widget.bind("<Button-1>", lambda e: self.w.after(10, self._refresh), add="+")
+
+    def _show(self, _e=None):
+        self._hide()
+        t = tk.Toplevel(self.w); t.wm_overrideredirect(True)
+        t.wm_geometry(f"+{self.w.winfo_rootx() + 18}+{self.w.winfo_rooty() + 20}")
+        self.lbl = tk.Label(t, text=self.text(), background="#ffffe0", relief="solid",
+                            bd=1, justify="left", padx=4, pady=2)
+        self.lbl.pack()
+        self.tip = t
+
+    def _refresh(self):
+        if self.tip:
+            self.lbl.config(text=self.text())
+
+    def _hide(self, _e=None):
+        if self.tip:
+            self.tip.destroy(); self.tip = None
+
 
 class App(onboard.OnboardMixin):
     def __init__(self, root):
@@ -249,6 +280,23 @@ class App(onboard.OnboardMixin):
                         command=self._on_ports_toggle).pack(anchor="w")
 
         ttk.Separator(t, orient="horizontal").pack(fill="x", pady=8)
+        ttk.Label(t, text="Stage effects", font=("Segoe UI", 11, "bold")
+                  ).pack(anchor="w")
+        ttk.Label(t, foreground="#555", justify="left", wraplength=self.SETUP_WRAP,
+                  text="When a ported stage lands in a slot with its own animated "
+                       "effect - snow (Clock Tower snowy), bats (both Caves), rats "
+                       "(Factory), the vulture (both Deserts) - keep that effect on "
+                       "top of it. Each effect only plays in its own slot(s). A "
+                       "stage with no room for it goes in without it. Turn single "
+                       "slots off with the icons on the Locks tab."
+                  ).pack(anchor="w", pady=(2, 6))
+        self.stage_fx_var = tk.BooleanVar(
+            value=bool(randomize.get_config().get("stage_effects", True)))
+        ttk.Checkbutton(t, text="Keep stage effects on ported stages",
+                        variable=self.stage_fx_var,
+                        command=self._on_stage_fx_toggle).pack(anchor="w")
+
+        ttk.Separator(t, orient="horizontal").pack(fill="x", pady=8)
         ttk.Label(t, text="Content", font=("Segoe UI", 11, "bold")
                   ).pack(anchor="w")
         ttk.Label(t, foreground="#555", justify="left", wraplength=self.SETUP_WRAP,
@@ -336,6 +384,20 @@ class App(onboard.OnboardMixin):
         b2.pack(side="left", padx=(8, 0)); self._action_widgets.append(b2)
         b3 = ttk.Button(srow, text="Save support info...", command=self.on_support_info)
         b3.pack(side="left", padx=(8, 0))
+        self.diag_var = tk.BooleanVar(
+            value=bool(randomize.get_config().get("detailed_diagnostics", False)))
+        ttk.Checkbutton(t, text="Detailed diagnostics (for troubleshooting)",
+                        variable=self.diag_var,
+                        command=self._on_diag_toggle).pack(anchor="w", pady=(8, 0))
+        ttk.Label(t, foreground="#555", justify="left", wraplength=self.SETUP_WRAP,
+                  text="Adds a full profile of your install to Save support info: app "
+                       "and game versions, how your game file differs from stock (file "
+                       "by file, with sizes), other mod tools in the game folder, and "
+                       "your custom palettes and stages. It's also taken before and "
+                       "after each Apply. Read only - and it never goes online. "
+                       "Makes Apply a few seconds slower, so leave it off unless "
+                       "you're chasing a problem."
+                  ).pack(anchor="w", pady=(2, 0))
 
         ttk.Separator(t, orient="horizontal").pack(fill="x", pady=8)
         ttk.Label(t, text="Danger zone", font=("Segoe UI", 11, "bold"),
@@ -1870,7 +1932,10 @@ class App(onboard.OnboardMixin):
                        "it on \"(random)\" to keep shuffling. Your own stages "
                        "(imported or added) are marked ★ at the top of each list. "
                        "Ported stages can go in any slot they fit while Settings > "
-                       "Cross-slot stages is on. Saved instantly."
+                       "Cross-slot stages is on. The small icon beside a slot number "
+                       "keeps that slot's own animated effect (bats, rats, vulture, "
+                       "snow) on a ported stage: green on, grey off - click to "
+                       "switch. Saved instantly."
                   ).pack(anchor="w", pady=(2, 8))
 
         # Playlist: which stages unlocked slots draw from on every Randomize,
@@ -1906,9 +1971,24 @@ class App(onboard.OnboardMixin):
         self._slock_thumb_refs = {}
         # Rows come from the fixed slot list (not the manifest), so they exist
         # even when the app started before the gallery was downloaded.
+        self.sfx_icons = {}
+        self._sfx = randomize.stage_effects()      # {slot: (key, name)}
         for r, sid in enumerate(stagegal.SLOTS):
-            ttk.Label(sgrid, text=sid, font=("Consolas", 10, "bold"), width=4
-                      ).grid(row=r, column=0, sticky="w", pady=3)
+            sc = ttk.Frame(sgrid)
+            sc.grid(row=r, column=0, sticky="w", pady=3)
+            ttk.Label(sc, text=sid, font=("Consolas", 10, "bold"), width=3
+                      ).pack(side="left")
+            if sid in self._sfx:
+                # Stage effect toggle: green = keep this slot's own effect on a
+                # ported stage, grey = off. Click to flip, hover for its name.
+                ic = tk.Label(sc, text=SFX_GLYPH.get(self._sfx[sid][0], "*"),
+                              font=("Segoe UI Emoji", 9), width=2, cursor="hand2",
+                              relief="solid", bd=1)
+                ic.pack(side="left", padx=(2, 0))
+                ic.bind("<Button-1>", lambda e, s=sid: self._on_sfx_icon(s))
+                _HoverTip(ic, lambda s=sid: self._sfx_tip(s))
+                self.sfx_icons[sid] = ic
+                self._sfx_icon_refresh(sid)
             tl = ttk.Label(sgrid, text="", foreground="#555", anchor="w")
             tl.grid(row=r, column=1, sticky="w", padx=(4, 10), pady=3)
             self.slock_row_titles[sid] = tl
@@ -1941,7 +2021,7 @@ class App(onboard.OnboardMixin):
         self._slot_fits_running = True
         try:
             self.slock_status.config(text="Checking which ported stages fit each "
-                                     "slot (first time only, a few seconds)...",
+                                     "slot (once after an update or new stages, up to 20 seconds)...",
                                      foreground="#8a5a00")
         except (tk.TclError, AttributeError):
             pass
@@ -1962,8 +2042,27 @@ class App(onboard.OnboardMixin):
                 except tk.TclError:
                     pass
                 self._slock_populate()
+                if getattr(self, "_fill_after_fits", False):
+                    self._fill_after_fits = False
+                    self.on_fill_locks_from_playlist()
             self.q.put(("call", done))
         threading.Thread(target=work, daemon=True).start()
+
+    def _slot_fits_ready(self):
+        """True if the fit map is fresh in memory, or the disk cache is valid
+        (then it's loaded - instant)."""
+        sig = self._stage_port_sig()
+        if getattr(self, "_slot_fits", None) is not None and \
+                getattr(self, "_slot_fits_sig", None) == sig:
+            return True
+        if getattr(self, "_slot_fits_running", False):
+            return False
+        hit = randomize.stage_fit_cached()
+        if hit is None:
+            return False
+        self._slot_fits, self._slot_fit_why = hit
+        self._slot_fits_sig = sig
+        return True
 
     def _slock_populate(self, sync=False):
         """Fill every slot row's dropdown with its lockable stages + current
@@ -2275,6 +2374,21 @@ class App(onboard.OnboardMixin):
             messagebox.showinfo("Empty playlist", f"'{name}' has no stages yet.")
             return
         if not self._splay_offer_cross_slot(name):
+            return
+        if bool(randomize.get_config().get("distribute_ports", True)) and \
+                not self._slot_fits_ready():
+            # The fit map is stale (first run, new version, new ports): check it
+            # in the background and fill when done - running it here froze the
+            # window for ~20 s.
+            self._fill_after_fits = True
+            self._slot_fits_bg(self._stage_port_sig())
+            try:
+                self.slock_status.config(
+                    text="Checking which ported stages fit each slot (first time "
+                         "after an update, up to 20 seconds) - the fill continues "
+                         "when it's done...", foreground="#8a5a00")
+            except tk.TclError:
+                pass
             return
         plan = self._splay_plan(name)
         from_pl = {s: v for s, (v, how) in plan.items() if how == "playlist"}
@@ -6325,6 +6439,66 @@ class App(onboard.OnboardMixin):
         self.logln("Randomize scope: "
                    + ("kept + unreviewed." if self.incl_unrev_var.get()
                       else "kept selections only."))
+
+    def _on_diag_toggle(self):
+        on = bool(self.diag_var.get())
+        randomize.set_config_key("detailed_diagnostics", on)
+        self.logln("Detailed diagnostics " + ("on - Save support info will include a "
+                   "full install profile." if on else "off."))
+
+    def _on_stage_fx_toggle(self):
+        on = bool(self.stage_fx_var.get())
+        randomize.set_config_key("stage_effects", on)
+        self.logln("Stage effects on ported stages " + ("on." if on else "off.")
+                   + " Takes effect on the next Randomize.")
+        for sid in getattr(self, "sfx_icons", {}):
+            self._sfx_icon_refresh(sid)
+
+    def _sfx_off(self):
+        return {str(s).upper() for s in
+                (randomize.get_config().get("stage_effects_off") or [])}
+
+    def _sfx_state(self, sid):
+        """'on', 'off' (this slot turned off) or 'master' (all effects off)."""
+        if not randomize.get_config().get("stage_effects", True):
+            return "master"
+        return "off" if sid in self._sfx_off() else "on"
+
+    def _sfx_tip(self, sid):
+        name = self._sfx[sid][1]
+        st = self._sfx_state(sid)
+        if st == "master":
+            return f"{name}: off - Stage effects are off (Settings tab)"
+        return (f"{name}: on - kept on a ported stage in this slot (click to turn off)"
+                if st == "on" else f"{name}: off (click to turn on)")
+
+    def _sfx_icon_refresh(self, sid):
+        ic = self.sfx_icons.get(sid)
+        if ic is None:
+            return
+        on = self._sfx_state(sid) == "on"
+        ic.config(bg=SFX_ON_BG if on else SFX_OFF_BG,
+                  fg="#1d5e20" if on else "#9a9a9a")
+
+    def _on_sfx_icon(self, sid):
+        name = self._sfx[sid][1]
+        if self._sfx_state(sid) == "master":
+            if not messagebox.askyesno(
+                    "Stage effects are off",
+                    "Stage effects are turned off in the Settings tab.\n\n"
+                    f"Turn them on, with {name} kept in this slot?", parent=self.root):
+                return
+            randomize.set_config_key("stage_effects", True)
+            if hasattr(self, "stage_fx_var"):
+                self.stage_fx_var.set(True)
+            off = self._sfx_off() - {sid}
+        else:
+            off = self._sfx_off() ^ {sid}
+        randomize.set_config_key("stage_effects_off", sorted(off))
+        self.logln(f"Stage effect {name} in slot {sid} "
+                   + ("off." if sid in off else "on.") + " Takes effect on the next Randomize.")
+        for s in self.sfx_icons:
+            self._sfx_icon_refresh(s)
 
     def _on_ports_toggle(self):
         randomize.set_config_key("distribute_ports", bool(self.ports_var.get()))

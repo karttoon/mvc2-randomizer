@@ -11,8 +11,22 @@ the slot's - fits() checks that up front.
 """
 import struct
 
-from .merge_slot import (merge, MergeError, records, POL_RAM,
+from .merge_slot import (merge as _merge_slot, MergeError, records, POL_RAM,
                          sort_translucent_strips)
+from . import split_merge
+
+
+def merge(stock_pol, stock_tex, slot, port_pol, port_tex, draw_index=0, sort=True):
+    """merge_slot.merge, except Carnival (STG03/0C): a port too big for one stock
+    model is cut in two (second half draws at model 30), so the POL always stays
+    the stock size - a grown POL shifts later AFS entries, which broke Carnival on
+    a mod-manager-repacked install (2026-12-30). A port that can't be split is
+    refused there instead of growing the file."""
+    if slot.upper() in split_merge.SLOTS:
+        return split_merge.merge_split(stock_pol, stock_tex, slot.upper(),
+                                       port_pol, port_tex, sort=sort)
+    return _merge_slot(stock_pol, stock_tex, slot, port_pol, port_tex,
+                       draw_index=draw_index, sort=sort)
 
 REC = 16
 
@@ -71,8 +85,11 @@ def merge_ok(stock_pol, stock_tex, slot, port_pol, port_tex):
     DC stub one, which only the merge itself can check (is there room for the
     stub inside the TEX?) - else (False, why). A merge takes ~1 ms."""
     try:
+        # The strip sort is the merge's last step and never fails, so it's
+        # skipped here - except on Carnival, where the split's cut depends on it.
         merge(stock_pol, stock_tex, slot, port_pol, port_tex,
-              draw_index=draw_index_for(slot))
+              draw_index=draw_index_for(slot),
+              sort=slot.upper() in split_merge.SLOTS)
         return True, ""
     except MergeError as e:
         return False, str(e)

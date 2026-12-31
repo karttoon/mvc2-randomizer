@@ -33,6 +33,9 @@ HIDDEN = [
     "mvc2_data.net", "certifi",
     # onboarding: Home checklist, import from a game file, update checks
     "onboard", "importer", "updates",
+    # stage effects (snow/bats/rats/vulture), Carnival split, detailed diagnostics
+    "mvc2_data.stagemerge.stockfx", "mvc2_data.stagemerge.behind",
+    "mvc2_data.stagemerge.split_merge", "diagnostics",
 ]
 
 # The Arcade CPU-AI pack: manifest, the pack's AI files, the stock ones

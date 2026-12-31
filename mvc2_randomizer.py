@@ -113,11 +113,14 @@ DEFAULT_CONFIG_CONTENT = {
     "randomize_fx": True,
     "include_unreviewed": True,
     "distribute_ports": True,
+    "stage_effects": True,
+    "stage_effects_off": [],
     "stage_playlist": None,
     "fx_mode": "Default",
     "fx_chaos_seed": 0,
     "fx_gradient": "Normal",
     "fx_neon_color": "Auto",
+    "detailed_diagnostics": False,
 }
 
 CONFIG_DESCRIPTIONS = {
@@ -129,11 +132,14 @@ CONFIG_DESCRIPTIONS = {
     "randomize_fx": "Recolor effect palettes each run (false = leave them as they are)",
     "include_unreviewed": "Randomize using kept AND unreviewed items (false = only kept)",
     "distribute_ports": "Merge ported/custom stages into any slot, not just Training",
+    "stage_effects": "Keep a slot's own animated effect (snow, bats, rats, vulture) on ported stages",
+    "stage_effects_off": "Stage slots whose effect is turned off (Locks tab icons), e.g. [\"0E\"]",
     "stage_playlist": "Stage playlist name to randomize from (null = all kept stages)",
     "fx_mode": "Effect-palette recolor mode: " + "/".join(FX_MODES),
     "fx_chaos_seed": "Reroll index for Chaos FX mode (bump for a different random set)",
     "fx_gradient": "FX gradient boost (keeps shading readable): Off/Normal/Strong",
     "fx_neon_color": "Neon FX tube color: Auto/Pink/Blue/Lime/Yellow/Orange/Purple/Red",
+    "detailed_diagnostics": "Profile the install (game file layout, other mod tools, custom content) on each Apply and in Save support info",
 }
 
 DEFAULT_LOCKS = os.path.join(STATE_DIR, "palette_locks.txt")
@@ -973,10 +979,59 @@ def repacked_port(pol_path, tex_path, cache_dir, max_tex=None):
     return rp, rt
 
 
-def _resolve_stage_payload(pick, slot, stock_pol, default_pol):
-    """(pol_bytes, tex_bytes) to write for a chosen variant. A cross-slot port
-    (has '_repacked') is merged into the stock slot; anything else is its own
-    files (POL defaults to the slot's stock POL for a TEX-only retexture)."""
+def stage_effect_slots(config):
+    """Slots whose stock effect is kept over a merged port, from the config."""
+    if not config.get("stage_effects", True):
+        return set()
+    try:
+        from mvc2_data.stagemerge import stockfx
+    except Exception:
+        return set()
+    off = {str(s).upper() for s in (config.get("stage_effects_off") or [])}
+    return {s for s in stockfx.SLOT_EFFECT
+            if s not in off and stockfx.slot_effect(s)}
+
+
+def prepped_port(rp, rt, cache_dir):
+    """A port made ready for a see-through stock effect on Steam (behind.py),
+    cached by content hash like repacked_port. None on failure."""
+    from mvc2_data.stagemerge import behind
+    h = hashlib.md5(b"b%d:" % behind.VERSION + rp + rt).hexdigest()[:16]
+    cp = os.path.join(cache_dir, h + ".behind.pol")
+    bad = os.path.join(cache_dir, h + ".behind.bad")
+    if os.path.isfile(bad):
+        return None
+    if os.path.isfile(cp):
+        try:
+            return open(cp, "rb").read()
+        except OSError:
+            pass
+    try:
+        print("  Snow: putting this stage's walls in order for Steam (first time "
+              "only, can take up to a minute)...")
+        out = behind.prep_port(rp, rt)
+    except Exception as e:
+        try:
+            os.makedirs(cache_dir, exist_ok=True)
+            open(bad, "w").write(str(e))
+        except OSError:
+            pass
+        return None
+    try:
+        os.makedirs(cache_dir, exist_ok=True)
+        open(cp, "wb").write(out)
+    except OSError:
+        pass
+    return out
+
+
+def _resolve_stage_payload(pick, slot, stock_pol, default_pol, fx_slots=(),
+                           cache_dir=None):
+    """(pol_bytes, tex_bytes, note) to write for a chosen variant. A cross-slot
+    port (has '_repacked') is merged into the stock slot, keeping the slot's own
+    stock effect when its slot is in fx_slots and the port leaves room (note
+    says which, or why not); anything else is its own files (POL defaults to the
+    slot's stock POL for a TEX-only retexture)."""
     if "_repacked" in pick:
         from mvc2_data import stagemerge
         rp, rt = pick["_repacked"]
@@ -986,8 +1041,31 @@ def _resolve_stage_payload(pick, slot, stock_pol, default_pol):
                                f"d_{slot}_tex.BIN"), "rb") as fh:
             stock_tex = fh.read()
         # STG08 (Abyss) needs the port at model index 60, not 0 - see stagemerge.
-        return stagemerge.merge(stock_pol, stock_tex, slot, rp, rt,
-                                draw_index=stagemerge.draw_index_for(slot))
+        di = stagemerge.draw_index_for(slot)
+        if slot in fx_slots:
+            from mvc2_data.stagemerge import stockfx
+            key, name, _ = stockfx.SLOT_EFFECT[slot]
+            try:
+                fp = rp
+                stockfx.room(slot, stock_pol, stock_tex, rp, rt)
+                if key in stockfx.SEE_THROUGH:
+                    fp = prepped_port(rp, rt, cache_dir or os.path.join(
+                        os.path.dirname(os.path.dirname(default_pol)), "repack_cache"))
+                    if fp is None:
+                        raise stagemerge.MergeError("Steam prep failed")
+                a, b = stagemerge.merge(stock_pol, stock_tex, slot, fp, rt,
+                                        draw_index=di)
+                pol, tex, name = stockfx.apply(slot, stock_pol, stock_tex,
+                                               fp, rt, a, b)
+                return pol, tex, f"+{name}"
+            except Exception as e:
+                note = f"{name} skipped: {e}"
+            pol, tex = stagemerge.merge(stock_pol, stock_tex, slot, rp, rt,
+                                        draw_index=di)
+            return pol, tex, note
+        pol, tex = stagemerge.merge(stock_pol, stock_tex, slot, rp, rt,
+                                    draw_index=di)
+        return pol, tex, ""
     tex_data = open(pick["tex"], "rb").read()
     pol_data = open(pick["pol"] or default_pol, "rb").read()
     if pick.get("port"):
@@ -995,7 +1073,7 @@ def _resolve_stage_payload(pick, slot, stock_pol, default_pol):
         # strip order too, so it renders right on Steam like the merged ports
         from mvc2_data import stagemerge
         pol_data = stagemerge.sort_translucent_strips(pol_data)
-    return pol_data, tex_data
+    return pol_data, tex_data, ""
 
 
 def sync_arcade_ai(rom, enabled, log):
@@ -1044,7 +1122,7 @@ def load_stage_playlist(name):
 
 
 def randomize_stages(rom, stages_dir, quiet, dry_run, only_selected=False,
-                     distribute_ports=False, playlist=None):
+                     distribute_ports=False, playlist=None, fx_slots=()):
     """Roll every slot's pool and rebuild the ROM. Returns (rom, log_lines).
 
     With distribute_ports, ported/custom stages (the training library) are also
@@ -1255,8 +1333,8 @@ def randomize_stages(rom, stages_dir, quiet, dry_run, only_selected=False,
                 break
             pick = locked or random.choice(candidates)
             try:
-                pol_data, tex_data = _resolve_stage_payload(
-                    pick, slot, stock_pol, default_pol)
+                pol_data, tex_data, fx_note = _resolve_stage_payload(
+                    pick, slot, stock_pol, default_pol, fx_slots, repack_cache)
                 chosen = pick
                 break
             except Exception as e:
@@ -1279,6 +1357,7 @@ def randomize_stages(rom, stages_dir, quiet, dry_run, only_selected=False,
             pl_used.add(chosen["key"])
         tag = (f"{chosen['name']} ({chosen['author']}) [{chosen['kind']}]"
                + (" [merged]" if merged else "")
+               + (f" [{fx_note}]" if fx_note else "")
                + (" [locked]" if is_lock else "")
                + (" [playlist]" if pl is not None and not is_lock
                   and chosen["key"] in pl else "")
@@ -2062,7 +2141,8 @@ def main():
                                           only_selected,
                                           config.get("distribute_ports", True),
                                           load_stage_playlist(
-                                              config.get("stage_playlist")))
+                                              config.get("stage_playlist")),
+                                          stage_effect_slots(config))
         run_log.extend(stage_log)
         # Quiet mode (the app) prints no per-slot lines: give a summary, and
         # always surface locks that didn't take or stages that failed.

@@ -101,7 +101,36 @@ def _run(argv, progress=None, status=None):
 
 
 # ----------------------------------------------------------------- public API
+DIAG_TXT = os.path.join(config.STATE, "diagnostics_last_apply.txt")
+
+
+def detailed_diagnostics():
+    return bool(get_config().get("detailed_diagnostics", False))
+
+
+def _diag(stage, fresh=False):
+    """Detailed diagnostics (Settings, off by default): profile the install
+    into data/diagnostics_last_apply.txt. Never raises."""
+    try:
+        import diagnostics
+        with open(DIAG_TXT, "w" if fresh else "a", encoding="utf-8") as f:
+            f.write(f"######## {stage} ########\n" + diagnostics.report() + "\n")
+    except Exception as e:
+        activity.error("diagnostics", e)
+
+
 def randomize(progress=None, status=None, seed=None, character=None, dry_run=False):
+    diag = not dry_run and detailed_diagnostics()
+    if diag:
+        _diag("before Apply", fresh=True)
+    try:
+        return _randomize(progress, seed, character, dry_run)
+    finally:
+        if diag:
+            _diag("after Apply")
+
+
+def _randomize(progress, seed, character, dry_run):
     if not dry_run:
         ensure_backup(progress)
     # --quiet: the full per-character list goes to last_run.txt, not the GUI log.
@@ -435,6 +464,23 @@ def stage_fit_detail():
         except OSError:
             pass
     return fit, why
+
+
+def stage_effects():
+    """{slot_id: (effect_key, display_name)} for slots whose own animated effect
+    can be kept over a ported stage (snow, bats, rats, vulture). {} when the
+    merge tooling is missing."""
+    try:
+        _engine()
+        from mvc2_data.stagemerge import stockfx
+    except Exception:
+        return {}
+    out = {}
+    for sid in stockfx.SLOT_EFFECT:
+        e = stockfx.slot_effect(sid)
+        if e:
+            out[sid] = (e[0], e[1])
+    return out
 
 
 def stage_fit_detail_compute():
@@ -1266,6 +1312,12 @@ def support_bundle(dest):
                 z.write(p, "data/" + name)
         if os.path.exists(config.BACKUP_JSON):
             z.write(config.BACKUP_JSON, "data/backup/backup.json")
+        if detailed_diagnostics():
+            try:
+                import diagnostics
+                z.writestr("diagnostics.txt", diagnostics.report())
+            except Exception as e:
+                z.writestr("diagnostics.txt", f"couldn't build: {e}\n")
     activity.log(f"support info saved to {dest}")
     return dest
 
